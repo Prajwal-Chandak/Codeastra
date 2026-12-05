@@ -1,0 +1,261 @@
+export const CATEGORIES = [
+  "scope_pages",
+  "features",
+  "content_owner",
+  "design",
+  "timeline",
+  "definition_of_done",
+  "payments",
+  "other",
+] as const;
+
+export type Category = (typeof CATEGORIES)[number];
+
+export type RecordStatus = "confirmed" | "unclear" | "missing";
+export type Polarity = "required" | "excluded" | "tentative";
+export type Provenance = "client_quote" | "builder_proposed";
+export type SupportRating = "yes" | "partial" | "no";
+
+export interface RequirementRecord {
+  id: string;
+  category: Category;
+  statement: string;
+  status: RecordStatus;
+  polarity: Polarity;
+  source_quote: string | null;
+  reply_quote?: string | null;
+  offsets: [number, number] | null;
+  dependencies: string[];
+  provenance: Provenance;
+  supports_claim?: SupportRating;
+  user_edited?: boolean;
+  verified?: boolean;
+  flags?: string[];
+  tags?: string[];
+  version?: number;
+  contradiction_quotes?: string[];
+  actor?: "client" | "builder" | "unspecified";
+}
+
+export interface AmbiguityCandidate {
+  phrase: string;
+  category: Category;
+  reason: string;
+  severity?: "high" | "medium" | "low";
+}
+
+export interface LlmExtractionResult {
+  records: Array<{
+    id: string;
+    category: Category;
+    statement: string;
+    status: RecordStatus;
+    polarity: Polarity;
+    source_quote: string | null;
+    dependencies: string[];
+    supports_claim: SupportRating;
+  }>;
+  ambiguity_candidates: AmbiguityCandidate[];
+}
+
+export type RadarCategory =
+  | "aesthetic"
+  | "temporal"
+  | "unbounded"
+  | "conditional_tentative";
+
+export interface RadarMatch {
+  term: string;
+  matchedText: string;
+  category: RadarCategory;
+  offsets: [number, number];
+  reason: string;
+}
+
+export interface MissingCue {
+  axis: Category;
+  label: string;
+  reason: string;
+}
+
+export interface RadarReport {
+  matches: RadarMatch[];
+  missingCues: MissingCue[];
+  charCount: number;
+}
+
+export interface QuarantinedRecord {
+  record: RequirementRecord;
+  reason: string;
+  occurrences?: Array<[number, number]>;
+}
+
+export interface ContradictionPair {
+  recordIds: [string, string];
+  quotes: [string, string];
+  reason: string;
+}
+
+export interface GateResult {
+  accepted: RequirementRecord[];
+  quarantined: QuarantinedRecord[];
+  contradictions: ContradictionPair[];
+}
+
+export type DecisionTier = "P0" | "P1" | "P2";
+
+export interface DecisionNode {
+  id: string;
+  label: string;
+  category: Category;
+  importance: number; // > 0
+  parents: string[];
+  resolved: boolean;
+  resolvedValue?: string;
+}
+
+export interface QuestionTemplate {
+  id: string;
+  prompt: string;
+  options: string[];
+  relevance: Record<string, number>; // decisionId -> (0..1]
+  effort: number; // strictly > 0
+  targetCategory: Category;
+  triggerKeywords?: string[];
+}
+
+export interface RankContribution {
+  decisionId: string;
+  decisionLabel: string;
+  importance: number;
+  relevance: number;
+  product: number;
+}
+
+export interface RankedQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  targetCategory: Category;
+  tier: DecisionTier;
+  score: number;
+  effort: number;
+  suppressed: boolean;
+  suppressedBy: string[];
+  dedupedFrom: string[];
+  contributions: RankContribution[];
+  whyThisRank: string;
+}
+
+export interface GraphValidationResult {
+  valid: boolean;
+  cycles: string[][];
+  invalidParents: Array<{ nodeId: string; invalidParentId: string }>;
+}
+
+export interface RankerOutput {
+  validation: GraphValidationResult;
+  active: RankedQuestion[];
+  suppressed: RankedQuestion[];
+  deduped: RankedQuestion[];
+}
+
+export interface ReadinessAxisDetail {
+  axis:
+    | "scope_pages"
+    | "features"
+    | "content_owner"
+    | "design"
+    | "timeline"
+    | "definition_of_done";
+  label: string;
+  status: RecordStatus;
+  weight: number;
+}
+
+export interface ReadinessReport {
+  score: number;
+  label: string;
+  isHeuristic: true;
+  readyToBuildAllowed: boolean;
+  unresolvedP0Count: number;
+  axes: ReadinessAxisDetail[];
+  calculationFormula: string;
+}
+
+export interface SimulatorScenarioSide {
+  title: string;
+  summary: string;
+  pages: string;
+  backend: string;
+  payments: string;
+  complexity: "Low" | "Medium" | "High";
+  effortLevel: "Compact MVP" | "Moderate Build" | "Full Platform";
+}
+
+export interface SimulatorScenario {
+  id: string;
+  label: "HYPOTHETICAL";
+  hypothetical: true;
+  provenance: "hypothetical";
+  anchorPhrase: string;
+  anchorOffsets: [number, number];
+  scenarioA: SimulatorScenarioSide;
+  scenarioB: SimulatorScenarioSide;
+  decisiveQuestion: {
+    id: string;
+    prompt: string;
+    options: ["A", "B", "Other", "Not sure"];
+    optionLabels: {
+      A: string;
+      B: string;
+      Other: string;
+      "Not sure": string;
+    };
+  };
+}
+
+export type QuestionTone = "whatsapp" | "email" | "markdown";
+
+export interface CompiledBriefOutput {
+  originalRequestQuoted: string;
+  briefText: string;
+  checklistMarkdown: string;
+  checklistItems: Array<{
+    id: string;
+    text: string;
+    checked: boolean;
+    tbc: boolean;
+    excluded?: boolean;
+  }>;
+  questionsByTone: Record<QuestionTone, string>;
+}
+
+export interface ProposedPatch {
+  patchId: string;
+  targetId: string;
+  targetLabel: string;
+  targetCategory: Category;
+  previousStatus: RecordStatus;
+  proposedStatement: string;
+  proposedStatus: RecordStatus;
+  proposedPolarity: Polarity;
+  originalQuote: string | null;
+  replyQuote: string;
+  replyOffsets: [number, number] | null;
+  resolvedDecisionId?: string;
+  explanation: string;
+  decisionState: "pending" | "approved" | "rejected";
+}
+
+export interface DeltaPatchResult {
+  updatedRecords: RequirementRecord[];
+  resolvedDecisionIds: string[];
+  patchesApplied: Array<{
+    targetId: string;
+    previousStatus: RecordStatus;
+    newStatus: RecordStatus;
+    replyQuote: string;
+    explanation: string;
+  }>;
+}

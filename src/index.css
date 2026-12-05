@@ -1,0 +1,182 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --desk-bg: #EFE9DF;
+  --paper-bg: #FAF7F0;
+  --paper-elevated: #FFFFFF;
+  --paper-subtle: #F3EDE2;
+  --ink: #1A1816;
+  --ink-secondary: #4B453F;
+  --ink-muted: #6E665E;
+  --rule: #DED6C8;
+  --rule-strong: #C5BBAE;
+  --vermilion: #D9381E;
+  --vermilion-soft: #FDECE8;
+  --teal: #0F766E;
+  --teal-soft: #E6F4F2;
+  --amber: #B45309;
+  --amber-soft: #FEF4E2;
+  --slate-tag: #475569;
+  --slate-soft: #EEF1F4;
+  --focus-ring: #D9381E;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --desk-bg: #12100E;
+    --paper-bg: #1B1917;
+    --paper-elevated: #24211E;
+    --paper-subtle: #2A2622;
+    --ink: #F3EFE8;
+    --ink-secondary: #D4CCC2;
+    --ink-muted: #9E958B;
+    --rule: #38332E;
+    --rule-strong: #4F4740;
+    --vermilion: #F05A3F;
+    --vermilion-soft: #361B16;
+    --teal: #2DD4BF;
+    --teal-soft: #132C29;
+    --amber: #FBBF24;
+    --amber-soft: #312512;
+    --slate-tag: #CBD5E1;
+    --slate-soft: #262A30;
+    --focus-ring: #F05A3F;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  background-color: var(--desk-bg);
+  color: var(--ink);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-serif-paper {
+  font-family: 'Newsreader', Georgia, 'Times New Roman', serif;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.paper-surface {
+  background-color: var(--paper-bg);
+  background-image: radial-gradient(var(--rule) 0.6px, transparent 0.6px);
+  background-size: 18px 18px;
+}
+
+.hatched-hypothetical {
+  background-color: var(--paper-subtle);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 8px,
+    rgba(120, 113, 108, 0.08) 8px,
+    rgba(120, 113, 108, 0.08) 10px
+  );
+}
+
+.stamp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.16rem 0.45rem;
+  border-width: 1.5px;
+  border-style: solid;
+  border-radius: 0.25rem;
+  transform: rotate(-1deg);
+  white-space: nowrap;
+}
+
+/* Redline paper span markings */
+.mark-confirmed {
+  background-color: var(--teal-soft);
+  border-bottom: 2px solid var(--teal);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.mark-unclear {
+  background-color: var(--vermilion-soft);
+  text-decoration: underline wavy var(--vermilion);
+  text-underline-offset: 3px;
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.mark-excluded {
+  background-color: var(--slate-soft);
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--vermilion);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.mark-tentative {
+  background-color: var(--amber-soft);
+  outline: 1.5px dashed var(--amber);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.touch-target {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(217, 56, 30, 0.45); }
+  70% { box-shadow: 0 0 0 8px rgba(217, 56, 30, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 56, 30, 0); }
+}
+
+.xray-pulse {
+  animation: pulse-ring 1.1s ease-out 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Clean Print / Save as PDF Stylesheet */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-container {
+    box-shadow: none !important;
+    border: none !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+  }
+}

@@ -1,0 +1,313 @@
+import { runVaguenessRadar } from "./radar.ts";
+import type { AmbiguityCandidate, RequirementRecord } from "./types";
+
+function extractPhrase(text: string, regex: RegExp): { quote: string; index: number } | null {
+  const m = regex.exec(text);
+  if (!m) return null;
+  return { quote: m[0], index: m.index };
+}
+
+function uniquePush(
+  list: RequirementRecord[],
+  seenQuotes: Set<string>,
+  rec: RequirementRecord
+) {
+  if (rec.source_quote) {
+    const key = `${rec.category}:${rec.source_quote}`;
+    if (seenQuotes.has(key)) return;
+    seenQuotes.add(key);
+  }
+  list.push(rec);
+}
+
+/**
+ * Rule-based deterministic offline extractor.
+ * Produces candidate RequirementRecords + ambiguity_candidates directly from `originalText`
+ * using exact verbatim substrings (no normalisation, zero API calls).
+ */
+export function extractFallback(originalText: string): {
+  records: RequirementRecord[];
+  ambiguity_candidates: AmbiguityCandidate[];
+} {
+  const text = typeof originalText === "string" ? originalText : "";
+  const records: RequirementRecord[] = [];
+  const ambiguity_candidates: AmbiguityCandidate[] = [];
+  const seenQuotes = new Set<string>();
+  let idCounter = 1;
+  const nextId = (prefix: string) => `${prefix}_${idCounter++}`;
+
+  if (!text.trim()) {
+    return {
+      records: [
+        {
+          id: nextId("miss"),
+          category: "scope_pages",
+          statement: "Project scope and page count not provided",
+          status: "missing",
+          polarity: "required",
+          source_quote: null,
+          offsets: null,
+          dependencies: [],
+          provenance: "client_quote",
+        },
+      ],
+      ambiguity_candidates: [],
+    };
+  }
+
+  // 1. Page counts (including multiple mentions to detect contradictions like "one page" vs "five pages")
+  const pageRegex = /\b(exactly\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+pages?\b/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = pageRegex.exec(text)) !== null) {
+    uniquePush(records, seenQuotes, {
+      id: nextId("scope"),
+      category: "scope_pages",
+      statement: `Page scope specified: ${pm[0]}`,
+      status: "confirmed",
+      polarity: "required",
+      source_quote: pm[0],
+      offsets: [pm.index, pm.index + pm[0].length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "yes",
+    });
+  }
+
+  // 2. Core domain / website / app intent
+  const domainMatch = extractPhrase(
+    text,
+    /\b(e-commerce\s+(?:website|site|store)|online\s+store|clinic\s+website|restaurant\s+website|portfolio\s+website|business\s+dashboard|admin\s+dashboard|web\s+app|mobile\s+app|website|portal|landing\s+page)\b/i
+  );
+  if (domainMatch) {
+    uniquePush(records, seenQuotes, {
+      id: nextId("feat"),
+      category: "features",
+      statement: `Core product deliverable: ${domainMatch.quote}`,
+      status: "confirmed",
+      polarity: "required",
+      source_quote: domainMatch.quote,
+      offsets: [domainMatch.index, domainMatch.index + domainMatch.quote.length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "yes",
+    });
+  }
+
+  // 3. Explicit negations / exclusions ("no login required", "no payment gateway", "no payments")
+  const negRegex = /\b(no\s+(?:login|payments?|payment\s+gateway|accounts?|auth|authentication|admin)(?:\s+required)?|without\s+(?:login|payments?))\b/gi;
+  let nm: RegExpExecArray | null;
+  while ((nm = negRegex.exec(text)) !== null) {
+    const q = nm[0];
+    const cat = /payment|gateway/i.test(q) ? "payments" : "features";
+    uniquePush(records, seenQuotes, {
+      id: nextId("excl"),
+      category: cat,
+      statement: `Excluded by client: ${q}`,
+      status: "confirmed",
+      polarity: "excluded",
+      source_quote: q,
+      offsets: [nm.index, nm.index + q.length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "yes",
+    });
+  }
+
+  // 4. Positive features: ordering, booking, contact, chatbot, dashboard, login, payments
+  const featureChecks: Array<{ regex: RegExp; category: RequirementRecord["category"]; label: string }> = [
+    { regex: /\bonline\s+ordering\b/i, category: "features", label: "Online ordering capability" },
+    { regex: /\bappointment\s+booking\b|\bbooking\b/i, category: "features", label: "Booking capability" },
+    { regex: /\bcontact\s+(?:info|form|page|details)\b/i, category: "features", label: "Contact information/form" },
+    { regex: /\b(?:accept\s+payments?|payment\s+(?:functionality|gateway|integration))\b/i, category: "payments", label: "Payment processing" },
+    { regex: /\b(?:user\s+)?(?:login|accounts?|authentication)\b/i, category: "features", label: "User login/accounts" },
+    { regex: /\b(?:ai\s+)?chatbot\b/i, category: "features", label: "Chatbot feature" },
+    { regex: /\bmenu\b/i, category: "features", label: "Menu display" },
+    { regex: /\bmobile[- ]friendly\b/i, category: "design", label: "Mobile-friendly layout" },
+    { regex: /\bcheckout\b/i, category: "payments", label: "Checkout flow" },
+  ];
+
+  for (const chk of featureChecks) {
+    const globalRegex = new RegExp(chk.regex.source, "gi");
+    let fm: RegExpExecArray | null;
+    while ((fm = globalRegex.exec(text)) !== null) {
+      // Skip if preceded by a negation token ("no payment gateway", "without login")
+      const before = text.slice(Math.max(0, fm.index - 12), fm.index).toLowerCase();
+      if (/\b(no|not|without|skip|never)\s+$/.test(before)) continue;
+
+      uniquePush(records, seenQuotes, {
+        id: nextId("feat"),
+        category: chk.category,
+        statement: `${chk.label} (${fm[0]})`,
+        status: "confirmed",
+        polarity: "required",
+        source_quote: fm[0],
+        offsets: [fm.index, fm.index + fm[0].length],
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "yes",
+      });
+    }
+  }
+
+  // 5. Unresolved alternatives ("either WhatsApp or checkout")
+  const altMatch = extractPhrase(text, /\beither\s+[^.!?\n;]+\s+or\s+[^.!?\n;]+/i);
+  if (altMatch) {
+    uniquePush(records, seenQuotes, {
+      id: nextId("alt"),
+      category: "features",
+      statement: `Unresolved alternative choice: ${altMatch.quote}`,
+      status: "unclear",
+      polarity: "required",
+      source_quote: altMatch.quote,
+      offsets: [altMatch.index, altMatch.index + altMatch.quote.length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "partial",
+    });
+  }
+
+  // 6. Conditional clauses ("if budget permits", etc.)
+  const condMatch = extractPhrase(
+    text,
+    /\b(?:if\s+budget\s+permits|if\s+time\s+allows|if\s+possible)[^.!?\n;]*/i
+  );
+  if (condMatch) {
+    uniquePush(records, seenQuotes, {
+      id: nextId("cond"),
+      category: "features",
+      statement: `Conditional requirement: ${condMatch.quote}`,
+      status: "unclear",
+      polarity: "tentative",
+      source_quote: condMatch.quote,
+      offsets: [condMatch.index, condMatch.index + condMatch.quote.length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "partial",
+    });
+  }
+
+  // 7. Milestones & timeline phrases (split milestones like "Prototype Friday; launch next month")
+  const milestoneRegex =
+    /\b(?:prototype\s+(?:by\s+)?(?:friday|monday|tuesday|wednesday|thursday)|deliver\s+(?:by\s+)?(?:friday|monday)|launch\s+next\s+month|next\s+month|next\s+week|by\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b/gi;
+  let mm: RegExpExecArray | null;
+  while ((mm = milestoneRegex.exec(text)) !== null) {
+    const q = mm[0];
+    const isExact = /\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(q);
+    uniquePush(records, seenQuotes, {
+      id: nextId("time"),
+      category: "timeline",
+      statement: isExact
+        ? `Target date stated: ${q}`
+        : `Milestone / relative timing mentioned: ${q}`,
+      status: isExact ? "confirmed" : "unclear",
+      polarity: "required",
+      source_quote: q,
+      offsets: [mm.index, mm.index + q.length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: isExact ? "yes" : "partial",
+    });
+  }
+
+  // 8. Actor / responsibility binding ("we write copy; you host", "we'll send photos")
+  const ownerRegex =
+    /\b(?:we\s+(?:will\s+)?(?:write|provide|supply|send)\s+(?:the\s+)?(?:copy|text|content|photos|images|logo)|you\s+(?:will\s+)?(?:handle\s+)?(?:host|hosting|deploy|deployment))\b/gi;
+  let om: RegExpExecArray | null;
+  while ((om = ownerRegex.exec(text)) !== null) {
+    const q = om[0];
+    const isClient = /^we\b/i.test(q);
+    uniquePush(records, seenQuotes, {
+      id: nextId("own"),
+      category: "content_owner",
+      statement: isClient
+        ? `Client responsibility stated: ${q}`
+        : `Builder responsibility stated: ${q}`,
+      status: "confirmed",
+      polarity: "required",
+      source_quote: q,
+      offsets: [om.index, om.index + q.length],
+      dependencies: [],
+      provenance: "client_quote",
+      actor: isClient ? "client" : "builder",
+      supports_claim: "yes",
+    });
+  }
+
+  // 9. Run Vagueness Radar for ambiguous terms & missing cues
+  const radar = runVaguenessRadar(text);
+  for (const m of radar.matches) {
+    ambiguity_candidates.push({
+      phrase: m.matchedText,
+      category:
+        m.category === "aesthetic"
+          ? "design"
+          : m.category === "temporal"
+          ? "timeline"
+          : "other",
+      reason: m.reason,
+      severity: m.category === "temporal" ? "high" : "medium",
+    });
+
+    if (m.category === "aesthetic" && !records.some((r) => r.category === "design" && r.source_quote === m.matchedText)) {
+      uniquePush(records, seenQuotes, {
+        id: nextId("des"),
+        category: "design",
+        statement: `Unclear visual expectation: "${m.matchedText}"`,
+        status: "unclear",
+        polarity: "required",
+        source_quote: m.matchedText,
+        offsets: m.offsets,
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "partial",
+      });
+    }
+
+    if (
+      (m.term === "asap" || m.term === "quickly" || m.term === "soon") &&
+      !records.some((r) => r.category === "timeline" && r.source_quote === m.matchedText)
+    ) {
+      uniquePush(records, seenQuotes, {
+        id: nextId("time"),
+        category: "timeline",
+        statement: `Vague timeline request: "${m.matchedText}" (no concrete deadline)`,
+        status: "unclear",
+        polarity: "required",
+        source_quote: m.matchedText,
+        offsets: m.offsets,
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "partial",
+      });
+    }
+  }
+
+  // 10. Emit missing records for core axes absent from extracted items (NEVER give missing records a quote)
+  const presentCategories = new Set(records.map((r) => r.category));
+  const missingDefaults: Array<{ cat: RequirementRecord["category"]; stmt: string }> = [
+    { cat: "scope_pages", stmt: "Exact page count and site structure not specified" },
+    { cat: "content_owner", stmt: "Copywriting, media assets, and hosting ownership not specified" },
+    { cat: "design", stmt: "Visual style / brand references not specified" },
+    { cat: "timeline", stmt: "Target launch date and milestone schedule not specified" },
+    { cat: "definition_of_done", stmt: "Definition of Done / acceptance criteria not specified" },
+  ];
+
+  for (const md of missingDefaults) {
+    if (!presentCategories.has(md.cat)) {
+      records.push({
+        id: nextId("miss"),
+        category: md.cat,
+        statement: md.stmt,
+        status: "missing",
+        polarity: "required",
+        source_quote: null,
+        offsets: null,
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "yes",
+      });
+    }
+  }
+
+  return { records, ambiguity_candidates };
+}
