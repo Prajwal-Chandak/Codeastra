@@ -200,6 +200,9 @@ for (const f of assetFiles) {
       distHits.push(`${f}:${pat}`);
     }
   }
+  if (/AQ\.[0-9A-Za-z_-]{20,}/.test(content)) {
+    distHits.push(`${f}:AQ_KEY_PATTERN`);
+  }
 }
 
 function walkFiles(dir: string): string[] {
@@ -224,6 +227,9 @@ for (const f of codeFiles) {
     if (content.includes(pat)) {
       sourceHits.push(`${path.relative(process.cwd(), f)}:${pat}`);
     }
+  }
+  if (/AQ\.[0-9A-Za-z_-]{20,}/.test(content)) {
+    sourceHits.push(`${path.relative(process.cwd(), f)}:AQ_KEY_PATTERN`);
   }
 }
 
