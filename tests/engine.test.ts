@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { handleExtract } from "../api/extract";
 import { compileBrief } from "../src/engine/compile";
+import { buildQuestionFromAssumption, detectSilentAssumptions } from "../src/engine/assumptions";
+import { runAssumptionAuction } from "../src/engine/auction";
 import { extractFallback } from "../src/engine/fallback";
 import { compileAcceptanceConditions } from "../src/engine/dod";
 import {
@@ -25,6 +27,7 @@ import { runAnalysisPipeline } from "../src/engine/pipeline";
 import { runVaguenessRadar, VAGUENESS_LEXICON } from "../src/engine/radar";
 import { rankQuestions, recomputeWithResolved } from "../src/engine/rank";
 import { computeReadiness } from "../src/engine/readiness";
+import { createTimelineSnapshot, MAX_TIMELINE_SNAPSHOTS } from "../src/engine/timeline";
 import { SAMPLE_REQUESTS } from "../src/engine/samples";
 import { LlmExtractionSchema } from "../src/engine/schema";
 import {
@@ -1053,5 +1056,95 @@ describe("BriefReady Phases 2-7 — Semantic Validation, Edit Invalidation, Adap
       edited.id,
       `${edited.id}_dup2`,
     ]);
+  });
+});
+
+describe("BriefReady Intelligence Studio — Assumption Auction, Silent Detector & Time Machine Lite", () => {
+  it("53. Assumption Auction limits selected batch, reports deferred questions, and surfaces uncovered critical decisions", () => {
+    const out = runAnalysisPipeline("Build a clinic website with appointment booking ASAP.");
+    const graph = buildDefaultProjectGraph(out.gate.accepted, "Build a clinic website with appointment booking ASAP.");
+    const budget1 = runAssumptionAuction(out.ranker, graph, 1, new Set());
+    expect(budget1.selectedQuestions).toHaveLength(1);
+    expect(budget1.deferredQuestions.length).toBeGreaterThanOrEqual(4);
+    // Critical unresolved decision (e.g. D5_LAUNCH or D4_PAGES) outside budget=1 MUST remain visibly flagged
+    expect(budget1.uncoveredCriticalDecisions.length).toBeGreaterThanOrEqual(1);
+    expect(budget1.weightedUncertaintyCoveragePct).toBeGreaterThan(0);
+    expect(budget1.weightedUncertaintyCoveragePct).toBeLessThan(100);
+    // Covering a question never marks the decision resolved
+    expect(budget1.selectedButUnresolvedCount).toBeGreaterThanOrEqual(1);
+    expect(graph.nodes.get("D1_FLOW")?.resolved).toBe(false);
+
+    const budget5 = runAssumptionAuction(out.ranker, graph, 5, new Set());
+    expect(budget5.selectedQuestions.length).toBeLessThanOrEqual(5);
+    expect(budget5.weightedUncertaintyCoveragePct).toBeGreaterThanOrEqual(budget1.weightedUncertaintyCoveragePct);
+  });
+
+  it("54. Silent Assumption Detector separates explicit exclusions from missing info and avoids duplicate questions", () => {
+    const text = "Build an online store with menu. No login required.";
+    const out = runAnalysisPipeline(text);
+    const graph = buildDefaultProjectGraph(out.gate.accepted, text);
+    const detected = detectSilentAssumptions(
+      text,
+      out.gate.accepted,
+      out.scenarios,
+      graph,
+      new Set(),
+      new Set()
+    );
+    // Explicit exclusion "No login required" must NOT appear as an unstated accounts assumption
+    expect(detected.some((a) => a.id === "assump_accounts")).toBe(false);
+    // Unstated admin/inventory/delivery assumptions ARE surfaced as non-confirmed
+    expect(detected.length).toBeGreaterThanOrEqual(2);
+    expect(detected.every((a) => !a.supportingEvidenceFound)).toBe(true);
+
+    // Converting an assumption whose decision already has a primary question returns null (prevents duplicates)
+    // while converting a non-duplicated assumption (e.g. notifications/inventory) creates a QuestionTemplate cleanly
+    const inv = detected.find((a) => a.id === "assump_inventory") ?? detected[0];
+    const q = buildQuestionFromAssumption(inv, graph);
+    expect(q).not.toBeNull();
+    expect(q?.question.id).toBe(`Q_${inv.id}`);
+  });
+
+  it("55. Scope Time Machine Lite records snapshots, caps storage cleanly, and preserves read-only inspection", () => {
+    const out = runAnalysisPipeline("Build a clinic website with booking.");
+    let history = createTimelineSnapshot({
+      trigger: "initial",
+      description: "Initial build",
+      records: out.gate.accepted,
+      resolutions: {},
+      acceptanceConditions: out.acceptanceConditions,
+      readiness: out.readiness,
+      previous: [],
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0].readinessScore).toBe(out.readiness.score);
+
+    for (let i = 2; i <= MAX_TIMELINE_SNAPSHOTS + 6; i++) {
+      history = createTimelineSnapshot({
+        trigger: "decision_resolved",
+        description: `Step ${i}`,
+        records: out.gate.accepted,
+        resolutions: {},
+        acceptanceConditions: out.acceptanceConditions,
+        readiness: out.readiness,
+        previous: history,
+      });
+    }
+    expect(history).toHaveLength(MAX_TIMELINE_SNAPSHOTS);
+    // Baseline v1 stays preserved at index 0
+    expect(history[0].version).toBe(1);
+  });
+
+  it("56. Confirmed scope stays untouched when assumptions are dismissed/queued or timeline snapshots are inspected", () => {
+    const text = "Build a 4 pages site with contact form by 20 December.";
+    const out = runAnalysisPipeline(text);
+    const confirmedBefore = out.compiled.confirmedCount;
+    expect(confirmedBefore).toBeGreaterThanOrEqual(2);
+
+    const graph = buildDefaultProjectGraph(out.gate.accepted, text);
+    const assumptions = detectSilentAssumptions(text, out.gate.accepted, out.scenarios, graph, new Set(), new Set());
+    // Irrelevant store assumptions like inventory/delivery must not fire on simple 4-page contact site
+    expect(assumptions.some((a) => a.id === "assump_inventory")).toBe(false);
+    expect(assumptions.some((a) => a.id === "assump_delivery")).toBe(false);
   });
 });

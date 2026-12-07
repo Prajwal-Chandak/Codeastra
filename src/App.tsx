@@ -1,11 +1,18 @@
 import {
   AlertCircle,
   CheckCircle2,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Command,
   Copy,
   FileText,
   FlaskConical,
   HelpCircle,
+  LayoutDashboard,
   Moon,
+  PanelLeft,
+  PanelRight,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -14,12 +21,19 @@ import {
   X,
 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AcceptanceSection } from "./components/AcceptanceSection";
 import { BriefTab } from "./components/BriefTab";
+import { CommandPalette } from "./components/CommandPalette";
 import { EvidenceTab } from "./components/EvidenceTab";
+import { OverviewSection } from "./components/OverviewSection";
 import { PaperDocumentPane } from "./components/PaperDocumentPane";
 import { QuestionsTab } from "./components/QuestionsTab";
+import { ReliabilitySection } from "./components/ReliabilitySection";
+import { RightInspectorPane } from "./components/RightInspectorPane";
 import { ScopeLabTab } from "./components/ScopeLabTab";
-import { Screen0Intake } from "./components/Screen0Intake";
+import { Screen0Intake, type AnalysisStage } from "./components/Screen0Intake";
+import { buildQuestionFromAssumption, detectSilentAssumptions } from "./engine/assumptions";
+import { runAssumptionAuction } from "./engine/auction";
 import {
   SIMULATED_HALLUCINATION_RECORD,
   type BreakMePreset,
@@ -35,7 +49,7 @@ import {
   holdRecord,
   runGates,
 } from "./engine/gate";
-import { buildDefaultProjectGraph, findAffectedDecisionIds } from "./engine/graph";
+import { buildDecisionGraph, buildDefaultProjectGraph, findAffectedDecisionIds } from "./engine/graph";
 import { applyApprovedPatches, proposeClientReplyPatches } from "./engine/patch";
 import { maskPiiBeforeSend, restorePiiTokens } from "./engine/pii";
 import { runVaguenessRadar } from "./engine/radar";
@@ -43,33 +57,44 @@ import { recomputeWithResolved } from "./engine/rank";
 import { computeReadiness } from "./engine/readiness";
 import { LlmExtractionSchema, WorkspaceSnapshotSchema } from "./engine/schema";
 import { generateScenarios, proposeFromScenarioChoice } from "./engine/simulator";
+import { createTimelineSnapshot } from "./engine/timeline";
 import type {
   AcceptanceCondition,
   AmbiguityCandidate,
   Category,
+  DecisionNode,
   DecisionResolution,
   LlmExtractionResult,
   ProposedPatch,
   QuarantinedRecord,
+  QuestionTemplate,
   RequirementRecord,
+  SilentAssumption,
   SimulatorScenario,
   SourceMessage,
+  TimelineSnapshot,
+  TimelineTrigger,
 } from "./engine/types";
 
-const GateReceiptDrawer = lazy(() =>
-  import("./components/GateReceiptDrawer").then((m) => ({ default: m.GateReceiptDrawer }))
-);
 const BreakMePanel = lazy(() =>
   import("./components/BreakMePanel").then((m) => ({ default: m.BreakMePanel }))
 );
 
-type WorkbenchTab = "evidence" | "scope" | "questions" | "brief";
-type MobilePane = "request" | "results";
+export type StudioSection =
+  | "overview"
+  | "evidence"
+  | "scope"
+  | "questions"
+  | "acceptance"
+  | "brief"
+  | "reliability";
+
+type MobilePane = "sources" | "workspace" | "inspector";
 
 const STORAGE_KEY = "briefready_workspace_v2";
 
 export default function App() {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [screen, setScreen] = useState<"intake" | "workbench">("intake");
   const [inputText, setInputText] = useState("");
   const [maskPii, setMaskPii] = useState(true);
@@ -82,14 +107,26 @@ export default function App() {
     }
   });
 
-  // Async API state + race-condition sequence counter
+  // Studio Chrome & Layout State
+  const [activeSection, setActiveSection] = useState<StudioSection>("overview");
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [showLeftSource, setShowLeftSource] = useState(true);
+  const [wideSourcePane, setWideSourcePane] = useState(false);
+  const [showRightInspector, setShowRightInspector] = useState(true);
+  const [focusMode, setFocusMode] = useState(false);
+  const [mobilePane, setMobilePane] = useState<MobilePane>("workspace");
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [breakMeModalOpen, setBreakMeModalOpen] = useState(false);
+
+  // Async Extraction State
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisStage, setAnalysisStage] = useState<AnalysisStage>("received");
   const [progressLabel, setProgressLabel] = useState("Running local Vagueness Radar...");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const analysisSeqRef = useRef(0);
 
-  // Canonical Source Messages & Extraction State
+  // Canonical Sources & Live Engine State
   const [engineMode, setEngineMode] = useState<"hybrid" | "offline_fallback">("offline_fallback");
   const [sources, setSources] = useState<SourceMessage[]>([
     {
@@ -107,18 +144,21 @@ export default function App() {
   const [records, setRecords] = useState<RequirementRecord[]>([]);
   const [quarantined, setQuarantined] = useState<QuarantinedRecord[]>([]);
   const [resolutions, setResolutions] = useState<Record<string, DecisionResolution>>({});
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>("evidence");
-  const [mobilePane, setMobilePane] = useState<MobilePane>("results");
 
-  // Interactive workbench helpers
+  // Studio Features State (Auction, Assumptions, Time Machine)
+  const [auctionBudget, setAuctionBudget] = useState(3);
+  const [dismissedAssumptionIds, setDismissedAssumptionIds] = useState<Set<string>>(new Set());
+  const [queuedAssumptionIds, setQueuedAssumptionIds] = useState<Set<string>>(new Set());
+  const [extraAssumptionNodes, setExtraAssumptionNodes] = useState<DecisionNode[]>([]);
+  const [extraAssumptionQuestions, setExtraAssumptionQuestions] = useState<QuestionTemplate[]>([]);
+  const [timeline, setTimeline] = useState<TimelineSnapshot[]>([]);
+  const [inspectingSnapshotVersion, setInspectingSnapshotVersion] = useState<number | null>(null);
+
+  // Workbench Editing & Interactions State
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [pulsedSpanId, setPulsedSpanId] = useState<string | null>(null);
   const [simulateHallucination, setSimulateHallucination] = useState(false);
-  const [gateDrawerOpen, setGateDrawerOpen] = useState(false);
-  const [breakMeOpen, setBreakMeOpen] = useState(false);
   const [confirmStartOver, setConfirmStartOver] = useState(false);
-
-  // Brief / DoD / Delta-Patcher / Undo state
   const [editedBriefText, setEditedBriefText] = useState("");
   const [isBriefManuallyEdited, setIsBriefManuallyEdited] = useState(false);
   const [hasBriefConflict, setHasBriefConflict] = useState(false);
@@ -140,11 +180,40 @@ export default function App() {
 
   useEffect(() => {
     if (!toastMsg) return;
-    const t = setTimeout(() => setToastMsg(null), 2800);
+    const t = setTimeout(() => setToastMsg(null), 2600);
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  // Opt-in localStorage persistence (validated schema v2)
+  // Global Keyboard Shortcuts (Ctrl/Cmd + K and 1-7 section hotkeys)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === "Escape") {
+        setCommandPaletteOpen(false);
+        setBreakMeModalOpen(false);
+        return;
+      }
+      if (screen !== "workbench" || commandPaletteOpen) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (document.activeElement?.tagName ?? "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "1") setActiveSection("overview");
+      if (e.key === "2") setActiveSection("evidence");
+      if (e.key === "3") setActiveSection("scope");
+      if (e.key === "4") setActiveSection("questions");
+      if (e.key === "5") setActiveSection("acceptance");
+      if (e.key === "6") setActiveSection("brief");
+      if (e.key === "7") setActiveSection("reliability");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [screen, commandPaletteOpen]);
+
+  // Opt-in localStorage persistence
   useEffect(() => {
     if (!saveLocallyOptIn || screen !== "workbench") return;
     try {
@@ -158,6 +227,8 @@ export default function App() {
         editedBriefText,
         isBriefManuallyEdited,
         acceptanceConditions,
+        timeline,
+        dismissedAssumptionIds: Array.from(dismissedAssumptionIds),
         savedAt: new Date().toISOString(),
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -176,6 +247,8 @@ export default function App() {
     editedBriefText,
     isBriefManuallyEdited,
     acceptanceConditions,
+    timeline,
+    dismissedAssumptionIds,
   ]);
 
   const handleRestoreLocalDraft = () => {
@@ -186,7 +259,7 @@ export default function App() {
       if (!parsed.success) {
         localStorage.removeItem(STORAGE_KEY);
         setHasLocalSavedData(false);
-        setErrorBanner("Saved local draft had an invalid format and was safely cleared.");
+        setErrorBanner("Saved local draft had an invalid format and was cleared safely.");
         return;
       }
       const snap = parsed.data;
@@ -202,9 +275,13 @@ export default function App() {
       lastAutoBriefRef.current = snap.editedBriefText;
       setHasBriefConflict(false);
       setAcceptanceConditions(snap.acceptanceConditions);
+      setTimeline(snap.timeline ?? []);
+      setDismissedAssumptionIds(new Set(snap.dismissedAssumptionIds ?? []));
+      setInspectingSnapshotVersion(null);
       setSaveLocallyOptIn(true);
       setScreen("workbench");
-      showToast("Restored validated local draft");
+      setActiveSection("overview");
+      showToast("Restored validated local workspace");
     } catch {
       setErrorBanner("Could not restore saved draft.");
     }
@@ -222,60 +299,120 @@ export default function App() {
     showToast("Local workspace data deleted");
   };
 
-  const originalSourceText = sources[0]?.text ?? inputText;
+  // Active vs Read-Only Inspected Snapshot Data
+  const inspectedSnapshot = useMemo(
+    () =>
+      inspectingSnapshotVersion !== null
+        ? timeline.find((s) => s.version === inspectingSnapshotVersion) ?? null
+        : null,
+    [inspectingSnapshotVersion, timeline]
+  );
+  const isReadOnlySnapshot = inspectedSnapshot !== null;
+  const displayRecords = inspectedSnapshot ? inspectedSnapshot.records : records;
+  const displayResolutions = inspectedSnapshot ? inspectedSnapshot.resolutions : resolutions;
+  const displayAcceptance = inspectedSnapshot
+    ? inspectedSnapshot.acceptanceConditions
+    : acceptanceConditions;
 
-  // Derived deterministic artifacts (zero LLM calls)
+  const originalSourceText = sources[0]?.text ?? inputText;
   const radar = useMemo(() => runVaguenessRadar(originalSourceText), [originalSourceText]);
   const scenarios = useMemo(
     () => generateScenarios(originalSourceText, aiExtraction?.hypothetical_branches),
     [originalSourceText, aiExtraction]
   );
-  const graph = useMemo(
-    () =>
-      buildDefaultProjectGraph(records, originalSourceText, {
-        aiExtraction,
-        resolutions,
-      }),
-    [records, originalSourceText, aiExtraction, resolutions]
-  );
+
+  // Merge adaptive graph + any queued silent-assumption nodes/questions cleanly
+  const graph = useMemo(() => {
+    const baseGraph = buildDefaultProjectGraph(displayRecords, originalSourceText, {
+      aiExtraction,
+      resolutions: displayResolutions,
+    });
+    if (extraAssumptionNodes.length === 0 && extraAssumptionQuestions.length === 0) {
+      return baseGraph;
+    }
+    const mergedNodes = Array.from(baseGraph.nodes.values());
+    for (const en of extraAssumptionNodes) {
+      if (!mergedNodes.some((n) => n.id === en.id)) {
+        mergedNodes.push({
+          ...en,
+          resolved: Boolean(displayResolutions[en.id]),
+        });
+      }
+    }
+    const mergedQs = [...baseGraph.questions];
+    for (const eq of extraAssumptionQuestions) {
+      if (!mergedQs.some((q) => q.id === eq.id)) {
+        mergedQs.push(eq);
+      }
+    }
+    return buildDecisionGraph(mergedNodes, mergedQs);
+  }, [
+    displayRecords,
+    originalSourceText,
+    aiExtraction,
+    displayResolutions,
+    extraAssumptionNodes,
+    extraAssumptionQuestions,
+  ]);
+
   const resolvedDecisionIdSet = useMemo(() => {
-    const ids = new Set<string>(Object.keys(resolutions));
+    const ids = new Set<string>(Object.keys(displayResolutions));
     for (const n of graph.nodes.values()) {
       if (n.resolved) ids.add(n.id);
     }
     return ids;
-  }, [graph, resolutions]);
+  }, [graph, displayResolutions]);
 
   const ranker = useMemo(
     () => recomputeWithResolved(graph, resolvedDecisionIdSet),
     [graph, resolvedDecisionIdSet]
   );
+
   const readiness = useMemo(
     () =>
-      computeReadiness(records, ranker.active, {
+      computeReadiness(displayRecords, ranker.active, {
         suppressedQuestions: ranker.suppressed,
-        resolutions,
+        resolutions: displayResolutions,
         nodes: Array.from(graph.nodes.values()),
       }),
-    [records, ranker.active, ranker.suppressed, resolutions, graph]
+    [displayRecords, ranker.active, ranker.suppressed, displayResolutions, graph]
   );
 
-  // Sync DoD acceptance conditions cleanly whenever records update
+  const silentAssumptions = useMemo(
+    () =>
+      detectSilentAssumptions(
+        originalSourceText,
+        displayRecords,
+        scenarios,
+        graph,
+        dismissedAssumptionIds,
+        queuedAssumptionIds
+      ),
+    [originalSourceText, displayRecords, scenarios, graph, dismissedAssumptionIds, queuedAssumptionIds]
+  );
+
+  const auctionSummary = useMemo(
+    () => runAssumptionAuction(ranker, graph, auctionBudget, resolvedDecisionIdSet),
+    [ranker, graph, auctionBudget, resolvedDecisionIdSet]
+  );
+
+  // Sync live DoD acceptance conditions on live record edits
   useEffect(() => {
     setAcceptanceConditions((prev) => compileAcceptanceConditions(records, prev));
   }, [records]);
 
   const compiled = useMemo(
     () =>
-      compileBrief(originalSourceText, records, ranker.active, {
-        acceptanceConditions,
+      compileBrief(originalSourceText, displayRecords, ranker.active, {
+        acceptanceConditions: displayAcceptance,
         completedChecklistIds,
       }),
-    [originalSourceText, records, ranker.active, acceptanceConditions, completedChecklistIds]
+    [originalSourceText, displayRecords, ranker.active, displayAcceptance, completedChecklistIds]
   );
 
   // Conflict-aware brief preservation
   useEffect(() => {
+    if (isReadOnlySnapshot) return;
     if (compiled.briefText === lastAutoBriefRef.current) return;
     if (!isBriefManuallyEdited) {
       setEditedBriefText(compiled.briefText);
@@ -284,23 +421,43 @@ export default function App() {
     } else {
       setHasBriefConflict(true);
     }
-  }, [compiled.briefText, isBriefManuallyEdited]);
+  }, [compiled.briefText, isBriefManuallyEdited, isReadOnlySnapshot]);
 
-  // Keyboard shortcuts 1-4 for tabs
-  useEffect(() => {
-    if (screen !== "workbench") return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (document.activeElement?.tagName ?? "").toUpperCase();
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key === "1") setActiveTab("evidence");
-      if (e.key === "2") setActiveTab("scope");
-      if (e.key === "3") setActiveTab("questions");
-      if (e.key === "4") setActiveTab("brief");
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [screen]);
+  const recordSnapshot = useCallback(
+    (
+      trigger: TimelineTrigger,
+      description: string,
+      nextRecords: RequirementRecord[],
+      nextResolutions: Record<string, DecisionResolution>,
+      nextAcceptance: AcceptanceCondition[],
+      rawTextForGraph: string
+    ) => {
+      const g = buildDefaultProjectGraph(nextRecords, rawTextForGraph, {
+        aiExtraction,
+        resolutions: nextResolutions,
+      });
+      const rIds = new Set<string>(Object.keys(nextResolutions));
+      for (const n of g.nodes.values()) if (n.resolved) rIds.add(n.id);
+      const rk = recomputeWithResolved(g, rIds);
+      const rd = computeReadiness(nextRecords, rk.active, {
+        suppressedQuestions: rk.suppressed,
+        resolutions: nextResolutions,
+        nodes: Array.from(g.nodes.values()),
+      });
+      setTimeline((prev) =>
+        createTimelineSnapshot({
+          trigger,
+          description,
+          records: nextRecords,
+          resolutions: nextResolutions,
+          acceptanceConditions: nextAcceptance,
+          readiness: rd,
+          previous: prev,
+        })
+      );
+    },
+    [aiExtraction]
+  );
 
   const applyPipelineCandidates = useCallback(
     (
@@ -331,6 +488,8 @@ export default function App() {
         text: rawText,
         receivedAt: new Date().toISOString(),
       };
+      const initDod = compileAcceptanceConditions(gate.accepted);
+
       setSources([origSrc]);
       setActiveSourceId("src_orig");
       setBaseCandidates(candidates);
@@ -340,18 +499,43 @@ export default function App() {
       setQuarantined(gate.quarantined);
       setEngineMode(mode);
       setResolutions({});
+      setExtraAssumptionNodes([]);
+      setExtraAssumptionQuestions([]);
+      setDismissedAssumptionIds(new Set());
+      setQueuedAssumptionIds(new Set());
       setProposedPatches([]);
       setReplyDraft("");
       setCompletedChecklistIds({});
-      setAcceptanceConditions(compileAcceptanceConditions(gate.accepted));
+      setAcceptanceConditions(initDod);
       setIsBriefManuallyEdited(false);
       setHasBriefConflict(false);
       lastAutoBriefRef.current = "";
       setLastDeletedRecord(null);
+      setInspectingSnapshotVersion(null);
       setSelectedRecordId(gate.accepted[0]?.id ?? null);
-      setActiveTab("evidence");
-      setMobilePane("results");
+      setFocusMode(false);
+      setActiveSection("evidence");
+      setMobilePane("workspace");
       setScreen("workbench");
+
+      // Record baseline v1 Time Machine snapshot
+      const g = buildDefaultProjectGraph(gate.accepted, rawText, { aiExtraction: llmMeta ?? null });
+      const rk = recomputeWithResolved(g, new Set());
+      const rd = computeReadiness(gate.accepted, rk.active, {
+        suppressedQuestions: rk.suppressed,
+        nodes: Array.from(g.nodes.values()),
+      });
+      setTimeline(
+        createTimelineSnapshot({
+          trigger: "initial",
+          description: mode === "hybrid" ? "Initial Gemini + Evidence Gate analysis" : "Initial local deterministic analysis",
+          records: gate.accepted,
+          resolutions: {},
+          acceptanceConditions: initDod,
+          readiness: rd,
+          previous: [],
+        })
+      );
     },
     []
   );
@@ -397,14 +581,15 @@ export default function App() {
       const raw = overrideText ?? inputText;
       if (!raw.trim()) return;
       if (raw.length > 8000) {
-        setErrorBanner("Request exceeds 8,000 characters. Please shorten it first.");
+        setErrorBanner("Request exceeds 8,000 characters. Shorten before online extraction.");
         return;
       }
 
       const reqSeq = ++analysisSeqRef.current;
       setErrorBanner(null);
       setIsAnalyzing(true);
-      setProgressLabel("Running local Vagueness Radar...");
+      setAnalysisStage("received");
+      setProgressLabel("Request received — running local Vagueness Radar...");
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -412,6 +597,7 @@ export default function App() {
 
       try {
         const pii = maskPii ? maskPiiBeforeSend(raw) : { maskedText: raw, redactions: [] };
+        setAnalysisStage("extracting");
         setProgressLabel("Extracting candidate claims via /api/extract...");
 
         const res = await fetch("/api/extract", {
@@ -422,10 +608,7 @@ export default function App() {
         });
 
         if (reqSeq !== analysisSeqRef.current) return;
-
-        if (!res.ok) {
-          throw new Error(`API status ${res.status}`);
-        }
+        if (!res.ok) throw new Error(`API status ${res.status}`);
 
         const json = (await res.json()) as {
           fallback: boolean;
@@ -436,7 +619,8 @@ export default function App() {
         if (reqSeq !== analysisSeqRef.current) return;
 
         if (json.fallback || !json.data) {
-          setProgressLabel("Switching to offline deterministic engine...");
+          setAnalysisStage("verifying");
+          setProgressLabel("Switching to offline deterministic compiler...");
           runLocalOnly(raw);
           if (json.reason && json.reason !== "no_api_key") {
             setErrorBanner(
@@ -449,11 +633,12 @@ export default function App() {
         const valid = LlmExtractionSchema.safeParse(json.data);
         if (!valid.success) {
           runLocalOnly(raw);
-          setErrorBanner("Received unexpected model output; fell back to Offline engine.");
+          setErrorBanner("Unexpected model output; completed safely with the Offline engine.");
           return;
         }
 
-        setProgressLabel("Running deterministic Evidence Gates...");
+        setAnalysisStage("verifying");
+        setProgressLabel("Verifying quotes against source offsets...");
         const restoredCandidates: RequirementRecord[] = valid.data.records.map((r) => ({
           ...r,
           source_id: "src_orig",
@@ -463,6 +648,9 @@ export default function App() {
           provenance: "client_quote",
         }));
 
+        setAnalysisStage("mapping");
+        setProgressLabel("Mapping decision dependencies & compiling brief...");
+        setAnalysisStage("compiling");
         applyPipelineCandidates(
           raw,
           restoredCandidates,
@@ -477,7 +665,7 @@ export default function App() {
         runLocalOnly(raw);
         setErrorBanner(
           aborted
-            ? "Request timed out or was cancelled (12s budget). Completed safely with the Offline engine."
+            ? "Request timed out or cancelled (12s budget). Completed safely with the Offline engine."
             : "Could not reach /api/extract. Completed safely with the Offline engine."
         );
       } finally {
@@ -491,7 +679,6 @@ export default function App() {
     [inputText, maskPii, runLocalOnly, applyPipelineCandidates, simulateHallucination]
   );
 
-  // Re-run gates live if Simulate AI Hallucination toggle changes inside workbench
   const handleToggleHallucination = (val: boolean) => {
     setSimulateHallucination(val);
     if (screen === "workbench") {
@@ -518,16 +705,16 @@ export default function App() {
 
   const handleRunBreakMePreset = (preset: BreakMePreset) => {
     setInputText(preset.text);
-    setBreakMeOpen(false);
+    setBreakMeModalOpen(false);
     runLocalOnly(preset.text, preset.injectedLlm);
-    setGateDrawerOpen(true);
-    showToast(`Ran attack preset: ${preset.title}`);
+    setActiveSection("reliability");
+    showToast(`Executed adversarial test: ${preset.title}`);
   };
 
   const handleSelectRecordFromPaper = (id: string) => {
     setSelectedRecordId(id);
-    setActiveTab("evidence");
-    setMobilePane("results");
+    setActiveSection("evidence");
+    setMobilePane("workspace");
     setTimeout(() => {
       document.getElementById(`audit-card-${id}`)?.scrollIntoView({
         behavior: "smooth",
@@ -536,8 +723,8 @@ export default function App() {
     }, 50);
   };
 
-  const handleSelectRecordFromAudit = (id: string) => {
-    const rec = records.find((r) => r.id === id);
+  const handleSelectRecordFromList = (id: string) => {
+    const rec = displayRecords.find((r) => r.id === id);
     if (rec) {
       const targetSrc =
         rec.offsets && !rec.stale_evidence
@@ -549,7 +736,7 @@ export default function App() {
     }
     setSelectedRecordId(id);
     setPulsedSpanId(id);
-    setTimeout(() => setPulsedSpanId(null), 2200);
+    setTimeout(() => setPulsedSpanId(null), 1900);
     setTimeout(() => {
       document.getElementById(`paper-span-${id}`)?.scrollIntoView({
         behavior: "smooth",
@@ -559,78 +746,164 @@ export default function App() {
   };
 
   const reopenAffectedDecisions = useCallback(
-    (changedRec: RequirementRecord) => {
+    (changedRec: RequirementRecord, currentResolutions: Record<string, DecisionResolution>) => {
       const affected = findAffectedDecisionIds(changedRec, Array.from(graph.nodes.values()));
-      const activeToReopen = affected.filter((id) => Boolean(resolutions[id]));
-      if (activeToReopen.length > 0) {
-        setResolutions((prev) => {
-          const next = { ...prev };
-          for (const dId of activeToReopen) delete next[dId];
-          return next;
-        });
-        return activeToReopen.length;
+      const next = { ...currentResolutions };
+      let reopenedCount = 0;
+      for (const id of affected) {
+        if (next[id]) {
+          delete next[id];
+          reopenedCount++;
+        }
       }
-      return 0;
+      return { nextResolutions: next, reopenedCount };
     },
-    [graph, resolutions]
+    [graph]
   );
 
   const handleConfirmRecord = (id: string) => {
-    const rec = records.find((r) => r.id === id);
-    setRecords((prev) => prev.map((r) => (r.id === id ? confirmRecord(r) : r)));
-    if (rec && (rec.user_edited || rec.provenance === "builder_proposed" || !rec.evidence_valid)) {
+    if (isReadOnlySnapshot) return;
+    const target = records.find((r) => r.id === id);
+    const nextRecords = records.map((r) => (r.id === id ? confirmRecord(r) : r));
+    setRecords(nextRecords);
+    const nextDod = compileAcceptanceConditions(nextRecords, acceptanceConditions);
+    recordSnapshot(
+      "requirement_confirmed",
+      `Confirmed/approved: ${target?.statement ?? id}`,
+      nextRecords,
+      resolutions,
+      nextDod,
+      originalSourceText
+    );
+    if (target && (target.user_edited || target.provenance === "builder_proposed" || !target.evidence_valid)) {
       showToast("Marked Builder-Approved [Awaiting Client] — not client-confirmed");
     } else {
-      showToast("Requirement confirmed with verified client evidence");
+      showToast("Requirement confirmed with verified client quote");
     }
   };
 
   const handleHoldRecord = (id: string) => {
+    if (isReadOnlySnapshot) return;
     const rec = records.find((r) => r.id === id);
-    setRecords((prev) => prev.map((r) => (r.id === id ? holdRecord(r) : r)));
-    if (rec) reopenAffectedDecisions(rec);
+    const nextRecords = records.map((r) => (r.id === id ? holdRecord(r) : r));
+    const nextRes = rec ? reopenAffectedDecisions(rec, resolutions).nextResolutions : resolutions;
+    setRecords(nextRecords);
+    setResolutions(nextRes);
+    const nextDod = compileAcceptanceConditions(nextRecords, acceptanceConditions);
+    recordSnapshot(
+      "requirement_held",
+      `Held as [To be confirmed]: ${rec?.statement ?? id}`,
+      nextRecords,
+      nextRes,
+      nextDod,
+      originalSourceText
+    );
     showToast("Requirement placed on hold [TBC]");
   };
 
   const handleEditRecord = (id: string, statement: string) => {
+    if (isReadOnlySnapshot) return;
     const rec = records.find((r) => r.id === id);
-    setRecords((prev) => prev.map((r) => (r.id === id ? editRecord(r, { statement }) : r)));
-    const reopened = rec ? reopenAffectedDecisions(rec) : 0;
+    const nextRecords = records.map((r) => (r.id === id ? editRecord(r, { statement }) : r));
+    const { nextResolutions, reopenedCount } = rec
+      ? reopenAffectedDecisions(rec, resolutions)
+      : { nextResolutions: resolutions, reopenedCount: 0 };
+    setRecords(nextRecords);
+    setResolutions(nextResolutions);
+    const nextDod = compileAcceptanceConditions(nextRecords, acceptanceConditions);
+    recordSnapshot(
+      "requirement_edited",
+      `Edited "${rec?.statement ?? id}" -> "${statement}"`,
+      nextRecords,
+      nextResolutions,
+      nextDod,
+      originalSourceText
+    );
     showToast(
-      reopened > 0
-        ? `Edited (evidence invalidated, ${reopened} linked decision(s) reopened)`
+      reopenedCount > 0
+        ? `Edited (quote invalidated, ${reopenedCount} linked decision(s) reopened)`
         : "Requirement edited — prior quote invalidated until re-verified"
     );
+  };
+
+  const handleDismissAssumption = (id: string) => {
+    setDismissedAssumptionIds((prev) => new Set([...prev, id]));
+    showToast("Assumption dismissed");
+  };
+
+  const handleQueueAssumptionQuestion = (assumption: SilentAssumption) => {
+    const built = buildQuestionFromAssumption(assumption, graph);
+    if (!built) {
+      setQueuedAssumptionIds((prev) => new Set([...prev, assumption.id]));
+      showToast("Related clarification question is already in Clarifications");
+      return;
+    }
+    if (!graph.nodes.has(built.decisionNodeId)) {
+      setExtraAssumptionNodes((prev) => [
+        ...prev,
+        {
+          id: built.decisionNodeId,
+          label: assumption.title,
+          category: assumption.category,
+          importance: 3,
+          parents: [],
+          resolved: false,
+          supportingCategories: [assumption.category],
+        },
+      ]);
+    }
+    setExtraAssumptionQuestions((prev) => [...prev, built.question]);
+    setQueuedAssumptionIds((prev) => new Set([...prev, assumption.id]));
+    showToast("Converted assumption into ranked clarification question");
   };
 
   const handleResolveSimulatorChoice = (
     scenario: SimulatorScenario,
     choice: "A" | "B" | "Other" | "Not sure"
   ) => {
+    if (isReadOnlySnapshot) return;
     if (choice === "A" || choice === "B") {
       const proposed = proposeFromScenarioChoice(scenario, choice);
-      setRecords((prev) => {
-        const filtered = prev.filter((r) => r.id !== proposed.id);
-        return ensureUniqueRecordIds([...filtered, proposed]);
-      });
-      showToast(`Proposed Option ${choice} queued [Unconfirmed] — not added to Confirmed brief`);
+      const nextRecords = ensureUniqueRecordIds([
+        ...records.filter((r) => r.id !== proposed.id),
+        proposed,
+      ]);
+      setRecords(nextRecords);
+      showToast(`Proposed Option ${choice} queued [Unconfirmed] — not added to Confirmed scope`);
     } else {
-      showToast(`Marked "${choice}" — question stays active in Questions tab`);
+      showToast(`Marked "${choice}" — question remains active in Clarifications`);
     }
-    setActiveTab("questions");
+    setActiveSection("questions");
   };
 
   const handleSaveDecisionResolution = (resolution: DecisionResolution) => {
-    setResolutions((prev) => ({ ...prev, [resolution.decisionId]: resolution }));
-    showToast(`Decision ${resolution.decisionId} recorded (${resolution.kind.replace(/_/g, " ")})`);
+    if (isReadOnlySnapshot) return;
+    const nextRes = { ...resolutions, [resolution.decisionId]: resolution };
+    setResolutions(nextRes);
+    recordSnapshot(
+      "decision_resolved",
+      `Answered ${resolution.decisionId}: ${resolution.answerText}`,
+      records,
+      nextRes,
+      acceptanceConditions,
+      originalSourceText
+    );
+    showToast(`Decision ${resolution.decisionId} recorded`);
   };
 
   const handleReopenDecision = (decisionId: string) => {
-    setResolutions((prev) => {
-      const next = { ...prev };
-      delete next[decisionId];
-      return next;
-    });
+    if (isReadOnlySnapshot) return;
+    const nextRes = { ...resolutions };
+    delete nextRes[decisionId];
+    setResolutions(nextRes);
+    recordSnapshot(
+      "decision_reopened",
+      `Reopened decision ${decisionId}`,
+      records,
+      nextRes,
+      acceptanceConditions,
+      originalSourceText
+    );
     showToast(`Reopened decision ${decisionId}`);
   };
 
@@ -647,10 +920,10 @@ export default function App() {
   };
 
   const handleApprovePatch = (patchId: string) => {
+    if (isReadOnlySnapshot) return;
     const target = proposedPatches.find((p) => p.patchId === patchId);
     if (!target) return;
 
-    // Ensure reply message exists in canonical sources list
     if (replyDraft.trim()) {
       setSources((prev) => {
         if (prev.some((s) => s.id === target.replySourceId)) return prev;
@@ -668,26 +941,31 @@ export default function App() {
       });
     }
 
-    const approvedOne: ProposedPatch = { ...target, decisionState: "approved" };
-    const result = applyApprovedPatches(records, [approvedOne]);
-    setRecords(result.updatedRecords);
-    if (result.resolvedDecisionIds.length > 0) {
-      setResolutions((prev) => {
-        const next = { ...prev };
-        for (const dId of result.resolvedDecisionIds) {
-          next[dId] = {
-            decisionId: dId,
-            kind: "client_answer",
-            answerText: target.replyQuote,
-            sourceId: target.replySourceId,
-            resolvedAt: new Date().toISOString(),
-          };
-        }
-        return next;
-      });
+    const result = applyApprovedPatches(records, [{ ...target, decisionState: "approved" }]);
+    const nextRes = { ...resolutions };
+    for (const dId of result.resolvedDecisionIds) {
+      nextRes[dId] = {
+        decisionId: dId,
+        kind: "client_answer",
+        answerText: target.replyQuote,
+        sourceId: target.replySourceId,
+        resolvedAt: new Date().toISOString(),
+      };
     }
+
+    setRecords(result.updatedRecords);
+    setResolutions(nextRes);
     setProposedPatches((prev) =>
       prev.map((p) => (p.patchId === patchId ? { ...p, decisionState: "approved" } : p))
+    );
+    const nextDod = compileAcceptanceConditions(result.updatedRecords, acceptanceConditions);
+    recordSnapshot(
+      "reply_patched",
+      `Accepted client reply: "${target.replyQuote}"`,
+      result.updatedRecords,
+      nextRes,
+      nextDod,
+      originalSourceText
     );
     showToast("Reply change approved & anchored to reply source");
   };
@@ -700,60 +978,38 @@ export default function App() {
   };
 
   const handleAddManualRequirement = (category: Category, statement: string) => {
-    const rec = addManualRecord({
-      id: `manual_${Date.now()}`,
-      category,
-      statement,
-    });
-    setRecords((prev) => ensureUniqueRecordIds([...prev, rec]));
+    if (isReadOnlySnapshot) return;
+    const rec = addManualRecord({ id: `manual_${Date.now()}`, category, statement });
+    const nextRecords = ensureUniqueRecordIds([...records, rec]);
+    setRecords(nextRecords);
+    const nextDod = compileAcceptanceConditions(nextRecords, acceptanceConditions);
+    recordSnapshot(
+      "manual_added",
+      `Proposed deliverable: ${statement}`,
+      nextRecords,
+      resolutions,
+      nextDod,
+      originalSourceText
+    );
     showToast("Added as Builder-Proposed [Unconfirmed]");
   };
 
   const handleRemoveRequirement = (id: string) => {
+    if (isReadOnlySnapshot) return;
     const target = records.find((r) => r.id === id);
     if (!target) return;
     setLastDeletedRecord(target);
-    setRecords((prev) => prev.filter((r) => r.id !== id));
-    reopenAffectedDecisions(target);
+    const nextRecords = records.filter((r) => r.id !== id);
+    const { nextResolutions } = reopenAffectedDecisions(target, resolutions);
+    setRecords(nextRecords);
+    setResolutions(nextResolutions);
   };
 
   const handleUndoDelete = () => {
-    if (!lastDeletedRecord) return;
+    if (!lastDeletedRecord || isReadOnlySnapshot) return;
     setRecords((prev) => ensureUniqueRecordIds([...prev, lastDeletedRecord]));
     setLastDeletedRecord(null);
     showToast("Requirement restored");
-  };
-
-  const handleApproveDoD = (id: string) => {
-    setAcceptanceConditions((prev) =>
-      prev.map((ac) => (ac.id === id ? { ...ac, status: "approved", needsReview: false } : ac))
-    );
-    showToast("Acceptance condition approved into brief");
-  };
-
-  const handleRejectDoD = (id: string) => {
-    setAcceptanceConditions((prev) =>
-      prev.map((ac) => (ac.id === id ? { ...ac, status: "rejected", needsReview: false } : ac))
-    );
-    showToast("Acceptance condition rejected");
-  };
-
-  const handleEditDoD = (id: string, given: string, when: string, thenText: string) => {
-    setAcceptanceConditions((prev) =>
-      prev.map((ac) =>
-        ac.id === id
-          ? {
-              ...ac,
-              given,
-              when,
-              then: thenText,
-              needsReview: false,
-              editedByUser: true,
-            }
-          : ac
-      )
-    );
-    showToast("Acceptance condition updated");
   };
 
   const handleCopyText = async (content: string, label: string) => {
@@ -768,13 +1024,7 @@ export default function App() {
   const handleClearWorkspace = () => {
     setInputText("");
     setSources([
-      {
-        id: "src_orig",
-        kind: "original",
-        label: "Original Request",
-        text: "",
-        receivedAt: "",
-      },
+      { id: "src_orig", kind: "original", label: "Original Request", text: "", receivedAt: "" },
     ]);
     setActiveSourceId("src_orig");
     setBaseCandidates([]);
@@ -783,6 +1033,8 @@ export default function App() {
     setRecords([]);
     setQuarantined([]);
     setResolutions({});
+    setTimeline([]);
+    setInspectingSnapshotVersion(null);
     setProposedPatches([]);
     setReplyDraft("");
     setAcceptanceConditions([]);
@@ -791,493 +1043,632 @@ export default function App() {
     setHasBriefConflict(false);
     setErrorBanner(null);
     setConfirmStartOver(false);
+    setFocusMode(false);
     setScreen("intake");
     showToast("Workspace cleared");
   };
 
-  const openDecisionsCount = Array.from(graph.nodes.values()).filter(
-    (n) => !n.resolved && !resolutions[n.id]
-  ).length;
+  const selectedRecord = useMemo(
+    () => displayRecords.find((r) => r.id === selectedRecordId) ?? displayRecords[0] ?? null,
+    [displayRecords, selectedRecordId]
+  );
+
+  const navItems: Array<{
+    id: StudioSection;
+    label: string;
+    key: string;
+    Icon: typeof LayoutDashboard;
+    count?: number;
+  }> = [
+    { id: "overview", label: "Overview", key: "1", Icon: LayoutDashboard },
+    { id: "evidence", label: "Evidence Review", key: "2", Icon: Sparkles, count: displayRecords.length },
+    { id: "scope", label: "Scope Lab", key: "3", Icon: FlaskConical, count: scenarios.length },
+    { id: "questions", label: "Clarifications", key: "4", Icon: HelpCircle, count: ranker.active.length },
+    { id: "acceptance", label: "Acceptance", key: "5", Icon: CheckSquare, count: displayAcceptance.length },
+    { id: "brief", label: "Final Brief", key: "6", Icon: FileText },
+    { id: "reliability", label: "Reliability Lab", key: "7", Icon: ShieldAlert, count: quarantined.length },
+  ];
 
   return (
     <div className="min-h-screen flex flex-col">
       {/* Global aria-live Toast */}
-      <div aria-live="polite" className="fixed bottom-16 sm:bottom-5 right-4 z-50 no-print">
+      <div aria-live="polite" className="fixed bottom-16 lg:bottom-5 right-4 z-50 no-print">
         {toastMsg && (
           <div
-            className="px-4 py-2.5 rounded-xl shadow-lg border text-xs font-semibold flex items-center gap-2 animate-fade-up"
+            className="px-3.5 py-2 rounded border text-xs font-medium flex items-center gap-2 animate-fade-up"
             style={{
-              backgroundColor: "var(--ink)",
-              color: "var(--paper-bg)",
+              backgroundColor: "var(--paper-elevated)",
+              color: "var(--ink)",
               borderColor: "var(--teal)",
+              boxShadow: "var(--shadow-modal)",
             }}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: "var(--teal)" }} />
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--teal)" }} />
             <span>{toastMsg}</span>
           </div>
         )}
       </div>
 
-      {/* Lazy-Loaded Drawers & Modals */}
+      {/* Command Palette (Ctrl/Cmd + K) */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        inWorkbench={screen === "workbench"}
+        theme={theme}
+        records={displayRecords}
+        onNavigateSection={(sec) => {
+          setActiveSection(sec);
+          setMobilePane("workspace");
+        }}
+        onSelectRecord={(id) => {
+          handleSelectRecordFromList(id);
+          setActiveSection("evidence");
+        }}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onToggleSourcePane={() => setShowLeftSource((v) => !v)}
+        onToggleInspectorPane={() => setShowRightInspector((v) => !v)}
+        onToggleFocusMode={() => {
+          setActiveSection("brief");
+          setFocusMode((v) => !v);
+        }}
+        onCopyBrief={() => handleCopyText(editedBriefText, "Brief")}
+        onCopyChecklist={() => handleCopyText(compiled.checklistMarkdown, "Checklist")}
+        onCopySelectedAuction={() =>
+          handleCopyText(
+            auctionSummary.copyBatchText,
+            `Selected ${auctionSummary.selectedQuestions.length} question(s)`
+          )
+        }
+      />
+
+      {/* Lazy-Loaded Break Me Modal from Screen 0 */}
       <Suspense fallback={null}>
-        {gateDrawerOpen && (
-          <GateReceiptDrawer
-            open={gateDrawerOpen}
-            onClose={() => setGateDrawerOpen(false)}
-            quarantined={quarantined}
-            simulateHallucination={simulateHallucination}
-            onToggleSimulateHallucination={handleToggleHallucination}
-          />
-        )}
-        {breakMeOpen && (
+        {breakMeModalOpen && (
           <BreakMePanel
-            open={breakMeOpen}
-            onClose={() => setBreakMeOpen(false)}
+            open={breakMeModalOpen}
+            onClose={() => setBreakMeModalOpen(false)}
             onRunPreset={handleRunBreakMePreset}
           />
         )}
       </Suspense>
 
       {screen === "intake" ? (
-        <main className="flex-1">
-          <div className="no-print max-w-5xl mx-auto px-4 pt-4 flex flex-wrap items-center justify-end gap-2">
-            {hasLocalSavedData && (
-              <button
-                type="button"
-                onClick={handleRestoreLocalDraft}
-                className="touch-target interactive-chip px-3 py-1.5 rounded-full text-xs font-semibold border flex items-center gap-1.5"
-                style={{
-                  backgroundColor: "var(--teal-soft)",
-                  borderColor: "var(--teal)",
-                  color: "var(--teal)",
-                }}
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Restore saved draft</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-              className="touch-target interactive-chip px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5"
-              style={{
-                backgroundColor: "var(--paper-elevated)",
-                borderColor: "var(--rule)",
-                color: "var(--ink-secondary)",
-              }}
-              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
-            >
-              {theme === "light" ? (
-                <>
-                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Dark theme</span>
-                </>
-              ) : (
-                <>
-                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Light theme</span>
-                </>
-              )}
-            </button>
-          </div>
-          <Screen0Intake
-            text={inputText}
-            onChangeText={setInputText}
-            maskPii={maskPii}
-            onToggleMaskPii={setMaskPii}
-            isAnalyzing={isAnalyzing}
-            progressLabel={progressLabel}
-            errorBanner={errorBanner}
-            onDismissError={() => setErrorBanner(null)}
-            onCancelAnalyze={() => {
-              analysisSeqRef.current += 1;
-              abortRef.current?.abort();
-              setIsAnalyzing(false);
-            }}
-            onRunOnline={runOnlineAnalysis}
-            onRunLocalOnly={(txt) => runLocalOnly(txt)}
-            onOpenBreakMe={() => setBreakMeOpen(true)}
-            hasLocalSavedData={hasLocalSavedData}
-            onDeleteLocalData={handleDeleteLocalData}
-          />
-        </main>
-      ) : (
         <>
-          {/* Workbench Top Header + Decision Debt Meter */}
+          {/* Compact Top Studio Brand Bar */}
           <header
-            className="no-print border-b sticky top-0 z-30 backdrop-blur-md"
-            style={{
-              backgroundColor:
-                theme === "light" ? "rgba(255, 255, 255, 0.88)" : "rgba(23, 28, 38, 0.88)",
-              borderColor: "var(--rule)",
-            }}
+            className="no-print border-b"
+            style={{ borderColor: "var(--rule)", backgroundColor: "var(--desk-bg)" }}
           >
-            <div className="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-serif-paper text-lg font-bold tracking-tight">
-                    BriefReady
-                  </span>
-                  <span
-                    className="text-[11px] font-mono-code px-2.5 py-0.5 rounded-full border font-semibold"
-                    style={{
-                      backgroundColor:
-                        engineMode === "hybrid" ? "var(--teal-soft)" : "var(--paper-subtle)",
-                      borderColor:
-                        engineMode === "hybrid" ? "var(--teal)" : "var(--rule-strong)",
-                      color: engineMode === "hybrid" ? "var(--teal)" : "var(--ink-secondary)",
-                    }}
-                  >
-                    {engineMode === "hybrid" ? "Gemini + Gate" : "Offline engine"}
-                  </span>
-                </div>
-
-                {/* Action Buttons */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setGateDrawerOpen(true)}
-                    className="touch-target interactive-chip px-2.5 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5"
-                    style={{
-                      backgroundColor:
-                        quarantined.length > 0
-                          ? "var(--vermilion-soft)"
-                          : "var(--paper-elevated)",
-                      borderColor:
-                        quarantined.length > 0 ? "var(--vermilion)" : "var(--rule-strong)",
-                      color: quarantined.length > 0 ? "var(--vermilion)" : "var(--ink)",
-                    }}
-                  >
-                    <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Gate Receipt</span>
-                    <span
-                      className="font-mono-code text-[10px] px-1.5 py-0.2 rounded-full font-bold text-white"
-                      style={{
-                        backgroundColor:
-                          quarantined.length > 0 ? "var(--vermilion)" : "var(--ink-muted)",
-                      }}
-                    >
-                      {quarantined.length}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setBreakMeOpen(true)}
-                    className="touch-target interactive-chip px-2.5 py-1.5 rounded-lg text-xs font-semibold border"
-                    style={{
-                      backgroundColor: "var(--paper-elevated)",
-                      borderColor: "var(--vermilion)",
-                      color: "var(--vermilion)",
-                    }}
-                  >
-                    Break Me
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-                    className="touch-target interactive-chip px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1"
-                    style={{
-                      backgroundColor: "var(--paper-elevated)",
-                      borderColor: "var(--rule)",
-                      color: "var(--ink-secondary)",
-                    }}
-                    aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
-                    title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
-                  >
-                    {theme === "light" ? (
-                      <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                    ) : (
-                      <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  <label className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 text-[11px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={saveLocallyOptIn}
-                      onChange={(e) => setSaveLocallyOptIn(e.target.checked)}
-                      className="w-3.5 h-3.5 accent-teal-700"
-                    />
-                    <span style={{ color: "var(--ink-muted)" }}>Save draft locally</span>
-                  </label>
-
-                  {hasLocalSavedData && (
-                    <button
-                      type="button"
-                      onClick={handleDeleteLocalData}
-                      className="touch-target px-2 py-1.5 rounded-lg text-xs border flex items-center gap-1"
-                      style={{ borderColor: "var(--rule)", color: "var(--ink-muted)" }}
-                      title="Delete local data"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span className="hidden sm:inline">Delete local data</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleClearWorkspace}
-                    className="touch-target px-2.5 py-1.5 rounded-lg text-xs border"
-                    style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
-                  >
-                    Clear workspace
-                  </button>
-
-                  {confirmStartOver ? (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={handleClearWorkspace}
-                        className="touch-target px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white"
-                        style={{ backgroundColor: "var(--vermilion)" }}
-                      >
-                        Confirm start over
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmStartOver(false)}
-                        className="touch-target px-2 py-1.5 rounded-lg text-xs border"
-                        style={{ borderColor: "var(--rule-strong)" }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmStartOver(true)}
-                      className="touch-target px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1"
-                      style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Start over</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Decision Debt Meter */}
-              <div
-                className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                style={{
-                  backgroundColor: "var(--paper-subtle)",
-                  borderColor: "var(--rule)",
-                }}
-              >
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <div className="shrink-0">
-                    <div
-                      className="text-[10px] font-mono-code uppercase font-bold tracking-wider"
-                      style={{ color: "var(--ink-muted)" }}
-                    >
-                      Decision Debt Meter (Heuristic)
-                    </div>
-                    <div className="text-sm font-mono-code font-bold">
-                      {readiness.score}% Readiness &bull; {openDecisionsCount} open decision(s)
-                    </div>
-                  </div>
-                  <div
-                    className="flex-1 h-2.5 rounded-full overflow-hidden border"
-                    style={{
-                      backgroundColor: "var(--paper-elevated)",
-                      borderColor: "var(--rule)",
-                    }}
-                    role="progressbar"
-                    aria-valuenow={readiness.score}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-label="Heuristic scope readiness percentage"
-                  >
-                    <div
-                      className="h-full rounded-full transition-all duration-500 ease-out"
-                      style={{
-                        width: `${readiness.score}%`,
-                        background:
-                          readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
-                            ? "linear-gradient(90deg, #DC2626 0%, #F59E0B 100%)"
-                            : "linear-gradient(90deg, #0D9488 0%, #10B981 100%)",
-                      }}
-                    />
-                  </div>
-                </div>
+            <div className="max-w-5xl mx-auto px-4 h-12 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
                 <div
-                  className="text-[11px] font-mono-code font-semibold px-2.5 py-1 rounded-full border shrink-0"
+                  className="w-6 h-6 rounded flex items-center justify-center font-mono-code text-xs font-bold"
                   style={{
-                    backgroundColor:
-                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
-                        ? "var(--vermilion-soft)"
-                        : "var(--teal-soft)",
-                    borderColor:
-                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
-                        ? "var(--vermilion)"
-                        : "var(--teal)",
-                    color:
-                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
-                        ? "var(--vermilion)"
-                        : "var(--teal)",
+                    backgroundColor: "var(--teal-soft)",
+                    border: "1px solid var(--teal)",
+                    color: "var(--teal)",
                   }}
                 >
-                  {readiness.label}
+                  [=]
                 </div>
+                <span className="font-semibold tracking-tight text-sm" style={{ color: "var(--ink)" }}>
+                  briefready.
+                </span>
+                <span
+                  className="hidden sm:inline text-[11px] font-mono-code"
+                  style={{ color: "var(--ink-muted)" }}
+                >
+                  Intelligence Studio
+                </span>
               </div>
 
-              {errorBanner && (
-                <div
-                  role="alert"
-                  className="p-2.5 rounded-lg border flex items-center justify-between gap-2 text-xs"
-                  style={{
-                    backgroundColor: "var(--vermilion-soft)",
-                    borderColor: "var(--vermilion)",
-                  }}
-                >
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0" style={{ color: "var(--vermilion)" }} />
-                    <span>{errorBanner}</span>
-                  </div>
+              <div className="flex items-center gap-2">
+                {hasLocalSavedData && (
                   <button
                     type="button"
-                    onClick={() => setErrorBanner(null)}
-                    aria-label="Dismiss error"
-                    className="p-1"
+                    onClick={handleRestoreLocalDraft}
+                    className="px-2.5 py-1 rounded border text-xs font-medium flex items-center gap-1 interactive-chip"
+                    style={{
+                      borderColor: "var(--teal)",
+                      backgroundColor: "var(--teal-soft)",
+                      color: "var(--teal)",
+                    }}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>Restore saved draft</span>
                   </button>
-                </div>
-              )}
+                )}
 
-              {/* Mobile Segmented Control (< lg) */}
-              <div
-                className="lg:hidden grid grid-cols-2 rounded-lg border p-0.5"
-                style={{
-                  backgroundColor: "var(--paper-subtle)",
-                  borderColor: "var(--rule-strong)",
-                }}
-              >
                 <button
                   type="button"
-                  onClick={() => setMobilePane("request")}
-                  className="touch-target py-1.5 rounded text-xs font-semibold"
-                  style={{
-                    backgroundColor:
-                      mobilePane === "request" ? "var(--paper-elevated)" : "transparent",
-                    color: "var(--ink)",
-                  }}
+                  onClick={() => setCommandPaletteOpen(true)}
+                  className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs interactive-chip"
+                  style={{ borderColor: "var(--rule)", color: "var(--ink-muted)" }}
+                  title="Open command palette (Ctrl/Cmd+K)"
                 >
-                  Request
+                  <Command className="w-3 h-3" />
+                  <span>Menu</span>
+                  <kbd className="text-[10px] font-mono-code opacity-80">Ctrl+K</kbd>
                 </button>
+
                 <button
                   type="button"
-                  onClick={() => setMobilePane("results")}
-                  className="touch-target py-1.5 rounded text-xs font-semibold"
-                  style={{
-                    backgroundColor:
-                      mobilePane === "results" ? "var(--paper-elevated)" : "transparent",
-                    color: "var(--ink)",
-                  }}
+                  onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+                  className="p-1.5 rounded border interactive-chip"
+                  style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
+                  aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+                  title={`Switch to ${theme === "dark" ? "Warm Paper Light" : "Obsidian Dark"} theme`}
                 >
-                  Results
+                  {theme === "dark" ? (
+                    <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
                 </button>
               </div>
             </div>
           </header>
 
-          {/* Split Workbench */}
-          <main className="max-w-7xl mx-auto w-full px-3 sm:px-5 py-4 pb-20 lg:pb-8 flex-1">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              {/* LEFT PANE */}
-              <div
-                className={`lg:col-span-5 ${
-                  mobilePane === "request" ? "block" : "hidden lg:block"
-                } no-print`}
-              >
-                <PaperDocumentPane
-                  sources={sources}
-                  activeSourceId={activeSourceId}
-                  onChangeActiveSourceId={setActiveSourceId}
-                  records={records}
-                  radar={radar}
-                  ambiguities={ambiguities}
-                  selectedRecordId={selectedRecordId}
-                  pulsedSpanId={pulsedSpanId}
-                  onSelectRecord={handleSelectRecordFromPaper}
-                />
+          <main className="flex-1">
+            <Screen0Intake
+              text={inputText}
+              onChangeText={setInputText}
+              maskPii={maskPii}
+              onToggleMaskPii={setMaskPii}
+              isAnalyzing={isAnalyzing}
+              analysisStage={analysisStage}
+              progressLabel={progressLabel}
+              errorBanner={errorBanner}
+              onDismissError={() => setErrorBanner(null)}
+              onCancelAnalyze={() => {
+                analysisSeqRef.current += 1;
+                abortRef.current?.abort();
+                setIsAnalyzing(false);
+              }}
+              onRunOnline={runOnlineAnalysis}
+              onRunLocalOnly={(txt) => runLocalOnly(txt)}
+              onOpenBreakMe={() => setBreakMeModalOpen(true)}
+              hasLocalSavedData={hasLocalSavedData}
+              onDeleteLocalData={handleDeleteLocalData}
+              onNotify={showToast}
+            />
+          </main>
+        </>
+      ) : (
+        <>
+          {/* Responsive Top Studio Bar */}
+          <header
+            className="no-print border-b sticky top-0 z-30"
+            style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}
+          >
+            <div className="max-w-[1600px] mx-auto px-3 sm:px-4 min-h-12 py-1.5 flex flex-wrap items-center justify-between gap-2">
+              {/* Brand + Engine Mode + Heuristic Readiness */}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 shrink-0">
+                  <div
+                    className="w-6 h-6 rounded flex items-center justify-center font-mono-code text-[11px] font-bold"
+                    style={{
+                      backgroundColor: "var(--teal-soft)",
+                      border: "1px solid var(--teal)",
+                      color: "var(--teal)",
+                    }}
+                  >
+                    [=]
+                  </div>
+                  <span className="font-semibold tracking-tight text-sm hidden sm:inline">
+                    briefready.
+                  </span>
+                </div>
+
+                <span
+                  className="text-[11px] font-mono-code px-2 py-0.5 rounded border shrink-0"
+                  style={{
+                    borderColor: engineMode === "hybrid" ? "var(--teal)" : "var(--rule)",
+                    color: engineMode === "hybrid" ? "var(--teal)" : "var(--ink-muted)",
+                  }}
+                >
+                  {engineMode === "hybrid" ? "Gemini + Gate" : "Offline engine"}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSection("overview")}
+                  className="flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-mono-code shrink-0"
+                  style={{
+                    borderColor:
+                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
+                        ? "var(--vermilion)"
+                        : "var(--teal)",
+                    backgroundColor:
+                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
+                        ? "var(--vermilion-soft)"
+                        : "var(--teal-soft)",
+                    color:
+                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
+                        ? "var(--vermilion)"
+                        : "var(--teal)",
+                  }}
+                  title={readiness.label}
+                >
+                  <span className="font-bold">{readiness.score}%</span>
+                  <span className="hidden md:inline">
+                    Readiness (Heuristic)
+                    {readiness.unresolvedP0Count > 0 ? ` • ${readiness.unresolvedP0Count} P0` : ""}
+                  </span>
+                </button>
               </div>
 
-              {/* RIGHT PANE */}
-              <div
-                className={`lg:col-span-7 min-w-0 ${
-                  mobilePane === "results" ? "block" : "hidden lg:block"
-                }`}
-              >
-                {/* Horizontally Scrollable 4-Tab Bar with Keyboard Hints 1-4 */}
-                <nav
-                  className="no-print flex items-center gap-2 overflow-x-auto pb-2.5 mb-3.5 border-b"
-                  style={{ borderColor: "var(--rule)" }}
-                  aria-label="Workbench sections"
+              {/* Studio Bar Controls */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCommandPaletteOpen(true)}
+                  className="px-2.5 py-1 rounded border text-xs flex items-center gap-1.5 interactive-chip"
+                  style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
+                  title="Command Palette (Ctrl/Cmd+K)"
                 >
-                  {[
-                    { id: "evidence" as const, label: "Evidence", key: "1", Icon: Sparkles, count: records.length },
-                    { id: "scope" as const, label: "Scope Lab", key: "2", Icon: FlaskConical, count: scenarios.length },
-                    { id: "questions" as const, label: "Questions", key: "3", Icon: HelpCircle, count: ranker.active.length },
-                    { id: "brief" as const, label: "Brief", key: "4", Icon: FileText, count: undefined },
-                  ].map(({ id, label, key, Icon, count }) => {
-                    const active = activeTab === id;
+                  <Command className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">Search</span>
+                  <kbd className="hidden sm:inline text-[10px] font-mono-code opacity-75">⌘K</kbd>
+                </button>
+
+                {!focusMode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowLeftSource((v) => !v)}
+                      className="hidden lg:inline-flex p-1.5 rounded border interactive-chip"
+                      style={{
+                        borderColor: showLeftSource ? "var(--teal)" : "var(--rule)",
+                        color: showLeftSource ? "var(--teal)" : "var(--ink-muted)",
+                      }}
+                      title="Toggle Source Document panel"
+                      aria-label="Toggle Source Document panel"
+                    >
+                      <PanelLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRightInspector((v) => !v)}
+                      className="hidden lg:inline-flex p-1.5 rounded border interactive-chip"
+                      style={{
+                        borderColor: showRightInspector ? "var(--teal)" : "var(--rule)",
+                        color: showRightInspector ? "var(--teal)" : "var(--ink-muted)",
+                      }}
+                      title="Toggle Right Inspector panel"
+                      aria-label="Toggle Right Inspector panel"
+                    >
+                      <PanelRight className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+
+                <label className="hidden xl:inline-flex items-center gap-1.5 px-2 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={saveLocallyOptIn}
+                    onChange={(e) => setSaveLocallyOptIn(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-emerald-500"
+                  />
+                  <span style={{ color: "var(--ink-muted)" }}>Save locally</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+                  className="p-1.5 rounded border interactive-chip"
+                  style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
+                  aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+                >
+                  {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                </button>
+
+                {confirmStartOver ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleClearWorkspace}
+                      className="px-2 py-1 rounded text-[11px] font-semibold text-white"
+                      style={{ backgroundColor: "var(--vermilion-solid)" }}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmStartOver(false)}
+                      className="px-2 py-1 rounded text-[11px] border"
+                      style={{ borderColor: "var(--rule)" }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmStartOver(true)}
+                    className="px-2.5 py-1 rounded border text-xs flex items-center gap-1 interactive-chip"
+                    style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span className="hidden sm:inline">Start over</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Read-Only Snapshot Banner */}
+            {inspectedSnapshot && (
+              <div
+                className="px-4 py-1.5 border-t text-xs flex flex-wrap items-center justify-between gap-2"
+                style={{
+                  backgroundColor: "var(--amber-soft)",
+                  borderColor: "var(--amber)",
+                  color: "var(--ink)",
+                }}
+              >
+                <span>
+                  <strong>Time Machine Read-Only Preview:</strong> Inspecting{" "}
+                  <code>v{inspectedSnapshot.version}</code> ({inspectedSnapshot.description} &bull; Readiness{" "}
+                  {inspectedSnapshot.readinessScore}%). Live workspace is untouched.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setInspectingSnapshotVersion(null)}
+                  className="px-2.5 py-0.5 rounded border text-xs font-semibold"
+                  style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--amber)" }}
+                >
+                  Return to Live
+                </button>
+              </div>
+            )}
+
+            {errorBanner && (
+              <div
+                role="alert"
+                className="px-4 py-1.5 border-t flex items-center justify-between gap-2 text-xs"
+                style={{ backgroundColor: "var(--vermilion-soft)", borderColor: "var(--vermilion)" }}
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--vermilion)" }} />
+                  <span>{errorBanner}</span>
+                </div>
+                <button type="button" onClick={() => setErrorBanner(null)} aria-label="Dismiss error">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Mobile Region & Section Controls (< lg) */}
+            <div
+              className="lg:hidden px-3 py-1.5 border-t space-y-1.5"
+              style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}
+            >
+              <div className="grid grid-cols-3 rounded border p-0.5 text-xs" style={{ borderColor: "var(--rule)" }}>
+                {(["sources", "workspace", "inspector"] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setMobilePane(p)}
+                    className="py-1 rounded font-semibold capitalize"
+                    style={{
+                      backgroundColor: mobilePane === p ? "var(--ink)" : "transparent",
+                      color: mobilePane === p ? "var(--desk-bg)" : "var(--ink-secondary)",
+                    }}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+              {mobilePane === "workspace" && (
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                  {navItems.map(({ id, label, count }) => {
+                    const active = activeSection === id;
                     return (
                       <button
                         key={id}
                         type="button"
-                        onClick={() => setActiveTab(id)}
-                        className="touch-target interactive-chip shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5"
+                        onClick={() => setActiveSection(id)}
+                        className="shrink-0 px-2.5 py-1 rounded border text-[11px] font-medium"
                         style={{
-                          backgroundColor: active ? "var(--ink)" : "var(--paper-elevated)",
-                          color: active ? "var(--paper-elevated)" : "var(--ink)",
-                          borderColor: active ? "var(--ink)" : "var(--rule)",
+                          backgroundColor: active ? "var(--teal-soft)" : "var(--paper-bg)",
+                          borderColor: active ? "var(--teal)" : "var(--rule)",
+                          color: active ? "var(--teal)" : "var(--ink-secondary)",
                         }}
                       >
-                        <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{label}</span>
-                        {typeof count === "number" && (
-                          <span className="font-mono-code text-[10px] opacity-80">({count})</span>
-                        )}
-                        <kbd
-                          className="ml-1 text-[10px] font-mono-code px-1.5 py-0.2 rounded border opacity-75"
-                          style={{ borderColor: "currentColor" }}
-                        >
-                          {key}
-                        </kbd>
+                        {label}
+                        {typeof count === "number" ? ` (${count})` : ""}
                       </button>
                     );
                   })}
-                </nav>
+                </div>
+              )}
+            </div>
+          </header>
 
-                <div key={activeTab} className="animate-fade-up">
-                  {activeTab === "evidence" && (
-                    <EvidenceTab
-                      records={records}
-                      quarantined={quarantined}
+          {/* Fluid Adaptive Studio Shell */}
+          <div className="flex-1 flex max-w-[1600px] mx-auto w-full pb-16 lg:pb-0">
+            {/* Collapsible Left Navigation Rail (Desktop lg+) */}
+            {!focusMode && (
+              <nav
+                className={`no-print hidden lg:flex flex-col border-r shrink-0 transition-all duration-150 ${
+                  railCollapsed ? "w-14" : "w-52"
+                }`}
+                style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
+                aria-label="Studio workspace navigation"
+              >
+                <div className="p-2 flex-1 space-y-0.5">
+                  {navItems.map(({ id, label, key, Icon, count }) => {
+                    const active = activeSection === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setActiveSection(id)}
+                        title={`${label} (${key})`}
+                        className="w-full px-2.5 py-2 rounded text-xs font-medium flex items-center justify-between gap-2 transition-colors"
+                        style={{
+                          backgroundColor: active ? "var(--paper-subtle)" : "transparent",
+                          color: active ? "var(--ink)" : "var(--ink-secondary)",
+                          borderLeft: active ? "2px solid var(--teal)" : "2px solid transparent",
+                        }}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: active ? "var(--teal)" : "var(--ink-muted)" }}
+                            aria-hidden="true"
+                          />
+                          {!railCollapsed && <span className="truncate">{label}</span>}
+                        </div>
+                        {!railCollapsed && typeof count === "number" && (
+                          <span className="text-[10px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-2 border-t flex items-center justify-between" style={{ borderColor: "var(--rule)" }}>
+                  {!railCollapsed && hasLocalSavedData && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteLocalData}
+                      className="px-2 py-1 rounded text-[11px] flex items-center gap-1"
+                      style={{ color: "var(--ink-muted)" }}
+                      title="Delete saved local data"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear saved</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRailCollapsed((c) => !c)}
+                    className="p-1.5 rounded ml-auto hover:opacity-80"
+                    style={{ color: "var(--ink-muted)" }}
+                    aria-label={railCollapsed ? "Expand navigation rail" : "Collapse navigation rail"}
+                  >
+                    {railCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </nav>
+            )}
+
+            {/* 3-Region Main Content */}
+            <main className="flex-1 min-w-0 p-3 sm:p-5">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* LEFT REGION: Source Document & Client Messages */}
+                {showLeftSource && !focusMode && (
+                  <div
+                    className={`no-print ${
+                      wideSourcePane ? "lg:col-span-5" : "lg:col-span-4"
+                    } ${mobilePane === "sources" ? "block" : "hidden lg:block"}`}
+                  >
+                    <div className="hidden lg:flex items-center justify-between mb-1.5 px-1">
+                      <span className="text-[10px] font-mono-code uppercase tracking-wider" style={{ color: "var(--ink-muted)" }}>
+                        Source Panel
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setWideSourcePane((w) => !w)}
+                        className="text-[10px] font-mono-code hover:underline"
+                        style={{ color: "var(--ink-muted)" }}
+                      >
+                        {wideSourcePane ? "Narrow" : "Widen"}
+                      </button>
+                    </div>
+                    <PaperDocumentPane
+                      sources={sources}
+                      activeSourceId={activeSourceId}
+                      onChangeActiveSourceId={setActiveSourceId}
+                      records={displayRecords}
+                      radar={radar}
                       ambiguities={ambiguities}
                       selectedRecordId={selectedRecordId}
-                      onSelectRecord={handleSelectRecordFromAudit}
-                      onConfirmRecord={handleConfirmRecord}
-                      onHoldRecord={handleHoldRecord}
-                      onEditRecord={handleEditRecord}
+                      pulsedSpanId={pulsedSpanId}
+                      onSelectRecord={handleSelectRecordFromPaper}
+                    />
+                  </div>
+                )}
+
+                {/* CENTER REGION: Active Workspace Section */}
+                <div
+                  className={`min-w-0 ${
+                    focusMode
+                      ? "lg:col-span-12"
+                      : showLeftSource && showRightInspector
+                      ? wideSourcePane
+                        ? "lg:col-span-4"
+                        : "lg:col-span-5"
+                      : showLeftSource || showRightInspector
+                      ? "lg:col-span-8"
+                      : "lg:col-span-12"
+                  } ${mobilePane === "workspace" ? "block" : "hidden lg:block"}`}
+                >
+                  {activeSection === "overview" && (
+                    <OverviewSection
+                      readiness={readiness}
+                      records={displayRecords}
+                      quarantined={quarantined}
+                      ranker={ranker}
+                      timeline={timeline}
+                      inspectingSnapshotVersion={inspectingSnapshotVersion}
+                      onInspectSnapshot={setInspectingSnapshotVersion}
+                      onClearHistory={() => {
+                        setInspectingSnapshotVersion(null);
+                        setTimeline(
+                          createTimelineSnapshot({
+                            trigger: "initial",
+                            description: "Cleared history — current live baseline",
+                            records,
+                            resolutions,
+                            acceptanceConditions,
+                            readiness,
+                            previous: [],
+                          })
+                        );
+                        showToast("Timeline history cleared");
+                      }}
+                      onNavigate={(sec) => setActiveSection(sec)}
                     />
                   )}
 
-                  {activeTab === "scope" && (
+                  {activeSection === "evidence" && (
+                    <EvidenceTab
+                      records={displayRecords}
+                      quarantined={quarantined}
+                      ambiguities={ambiguities}
+                      assumptions={silentAssumptions}
+                      readOnly={isReadOnlySnapshot}
+                      selectedRecordId={selectedRecordId}
+                      onSelectRecord={handleSelectRecordFromList}
+                      onConfirmRecord={handleConfirmRecord}
+                      onHoldRecord={handleHoldRecord}
+                      onEditRecord={handleEditRecord}
+                      onDismissAssumption={handleDismissAssumption}
+                      onQueueAssumptionQuestion={handleQueueAssumptionQuestion}
+                    />
+                  )}
+
+                  {activeSection === "scope" && (
                     <ScopeLabTab
                       scenarios={scenarios}
+                      readOnly={isReadOnlySnapshot}
                       onResolveWithChoice={handleResolveSimulatorChoice}
                     />
                   )}
 
-                  {activeTab === "questions" && (
+                  {activeSection === "questions" && (
                     <QuestionsTab
                       graph={graph}
                       ranker={ranker}
-                      resolutions={resolutions}
+                      resolutions={displayResolutions}
+                      resolvedDecisionIdSet={resolvedDecisionIdSet}
+                      auctionBudget={auctionBudget}
+                      onChangeAuctionBudget={setAuctionBudget}
+                      readOnly={isReadOnlySnapshot}
                       onSaveDecisionResolution={handleSaveDecisionResolution}
                       onReopenDecision={handleReopenDecision}
                       questionsByTone={compiled.questionsByTone}
@@ -1291,9 +1682,39 @@ export default function App() {
                     />
                   )}
 
-                  {activeTab === "brief" && (
+                  {activeSection === "acceptance" && (
+                    <AcceptanceSection
+                      acceptanceConditions={displayAcceptance}
+                      readOnly={isReadOnlySnapshot}
+                      onApproveDoD={(id) => {
+                        setAcceptanceConditions((prev) =>
+                          prev.map((ac) => (ac.id === id ? { ...ac, status: "approved", needsReview: false } : ac))
+                        );
+                        showToast("Acceptance condition approved");
+                      }}
+                      onRejectDoD={(id) => {
+                        setAcceptanceConditions((prev) =>
+                          prev.map((ac) => (ac.id === id ? { ...ac, status: "rejected", needsReview: false } : ac))
+                        );
+                        showToast("Acceptance condition rejected");
+                      }}
+                      onEditDoD={(id, given, when, thenText) => {
+                        setAcceptanceConditions((prev) =>
+                          prev.map((ac) =>
+                            ac.id === id
+                              ? { ...ac, given, when, then: thenText, needsReview: false, editedByUser: true }
+                              : ac
+                          )
+                        );
+                        showToast("Acceptance condition updated");
+                      }}
+                      onCopyText={handleCopyText}
+                    />
+                  )}
+
+                  {activeSection === "brief" && (
                     <BriefTab
-                      records={records}
+                      records={displayRecords}
                       compiled={compiled}
                       editedBriefText={editedBriefText}
                       onChangeEditedBriefText={(val) => {
@@ -1311,20 +1732,18 @@ export default function App() {
                         } else {
                           lastAutoBriefRef.current = compiled.briefText;
                           setHasBriefConflict(false);
-                          showToast("Preserved your manual brief edits");
+                          showToast("Preserved manual brief edits");
                         }
                       }}
                       completedChecklistIds={completedChecklistIds}
                       onToggleChecklistItem={(id) =>
-                        setCompletedChecklistIds((prev) => ({
-                          ...prev,
-                          [id]: !(prev[id] ?? false),
-                        }))
+                        setCompletedChecklistIds((prev) => ({ ...prev, [id]: !(prev[id] ?? false) }))
                       }
-                      acceptanceConditions={acceptanceConditions}
-                      onApproveDoD={handleApproveDoD}
-                      onRejectDoD={handleRejectDoD}
-                      onEditDoD={handleEditDoD}
+                      acceptanceConditions={displayAcceptance}
+                      focusMode={focusMode}
+                      onToggleFocusMode={() => setFocusMode((f) => !f)}
+                      readOnly={isReadOnlySnapshot}
+                      onOpenAcceptanceSection={() => setActiveSection("acceptance")}
                       onUpdateRecordStatement={handleEditRecord}
                       onAddManualRequirement={handleAddManualRequirement}
                       onRemoveRequirement={handleRemoveRequirement}
@@ -1333,32 +1752,60 @@ export default function App() {
                       onCopyText={handleCopyText}
                     />
                   )}
+
+                  {activeSection === "reliability" && (
+                    <ReliabilitySection
+                      quarantined={quarantined}
+                      simulateHallucination={simulateHallucination}
+                      onToggleSimulateHallucination={handleToggleHallucination}
+                      onRunPreset={handleRunBreakMePreset}
+                    />
+                  )}
                 </div>
+
+                {/* RIGHT REGION: Collapsible Contextual Inspector */}
+                {showRightInspector && !focusMode && (
+                  <div
+                    className={`no-print lg:col-span-3 ${
+                      mobilePane === "inspector" ? "block" : "hidden lg:block"
+                    }`}
+                  >
+                    <RightInspectorPane
+                      selectedRecord={selectedRecord}
+                      quarantined={quarantined}
+                      readOnly={isReadOnlySnapshot}
+                      onConfirmRecord={handleConfirmRecord}
+                      onHoldRecord={handleHoldRecord}
+                      onClose={() => setShowRightInspector(false)}
+                    />
+                  </div>
+                )}
               </div>
-            </div>
-          </main>
+            </main>
+          </div>
 
           {/* Sticky Mobile Copy Bar (< lg) */}
           <div
-            className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 border-t px-3 py-2 flex items-center justify-around gap-2"
-            style={{
-              backgroundColor: "var(--paper-bg)",
-              borderColor: "var(--rule-strong)",
-            }}
+            className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 border-t px-3 py-2 flex items-center gap-2"
+            style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}
           >
             <button
               type="button"
               onClick={() => handleCopyText(editedBriefText, "Brief")}
-              className="touch-target flex-1 py-2 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-1"
-              style={{ backgroundColor: "var(--teal)" }}
+              className="touch-target flex-1 py-2 rounded text-xs font-semibold btn-mint-primary flex items-center justify-center gap-1"
             >
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Copy Brief</span>
             </button>
             <button
               type="button"
-              onClick={() => handleCopyText(compiled.questionsByTone.whatsapp, "Ping")}
-              className="touch-target flex-1 py-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1"
+              onClick={() =>
+                handleCopyText(
+                  auctionSummary.copyBatchText,
+                  `Selected ${auctionSummary.selectedQuestions.length} question(s)`
+                )
+              }
+              className="touch-target flex-1 py-2 rounded text-xs font-semibold border flex items-center justify-center gap-1"
               style={{
                 backgroundColor: "var(--paper-elevated)",
                 borderColor: "var(--rule-strong)",
@@ -1366,7 +1813,7 @@ export default function App() {
               }}
             >
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Copy Ping</span>
+              <span>Copy Batch ({auctionSummary.selectedQuestions.length})</span>
             </button>
           </div>
         </>

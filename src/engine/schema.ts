@@ -160,6 +160,31 @@ export const AcceptanceConditionSchema = z.object({
   editedByUser: z.boolean().optional(),
 });
 
+export const TimelineSnapshotSchema = z.object({
+  version: z.number().int().positive(),
+  timestamp: z.string(),
+  trigger: z.enum([
+    "initial",
+    "requirement_confirmed",
+    "requirement_edited",
+    "requirement_held",
+    "decision_resolved",
+    "decision_reopened",
+    "reply_patched",
+    "manual_added",
+  ]),
+  description: z.string(),
+  readinessScore: z.number().min(0).max(100),
+  readinessLabel: z.string(),
+  confirmedCount: z.number().int().nonnegative(),
+  unclearCount: z.number().int().nonnegative(),
+  missingCount: z.number().int().nonnegative(),
+  excludedCount: z.number().int().nonnegative(),
+  records: z.array(RequirementRecordSchema),
+  resolutions: z.record(DecisionResolutionSchema),
+  acceptanceConditions: z.array(AcceptanceConditionSchema),
+});
+
 export const WorkspaceSnapshotSchema = z.object({
   version: z.literal(2),
   engineMode: z.enum(["hybrid", "offline_fallback"]),
@@ -170,6 +195,8 @@ export const WorkspaceSnapshotSchema = z.object({
   editedBriefText: z.string(),
   isBriefManuallyEdited: z.boolean(),
   acceptanceConditions: z.array(AcceptanceConditionSchema),
+  timeline: z.array(TimelineSnapshotSchema).max(20).optional(),
+  dismissedAssumptionIds: z.array(z.string()).max(30).optional(),
   savedAt: z.string(),
 });
 

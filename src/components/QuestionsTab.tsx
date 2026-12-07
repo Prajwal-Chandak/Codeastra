@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -6,9 +7,11 @@ import {
   GitBranch,
   MessageCircle,
   RotateCcw,
+  Sliders,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { runAssumptionAuction } from "../engine/auction";
 import type { DecisionGraph } from "../engine/graph";
 import type {
   DecisionResolution,
@@ -23,6 +26,10 @@ interface QuestionsTabProps {
   graph: DecisionGraph;
   ranker: RankerOutput;
   resolutions: Record<string, DecisionResolution>;
+  resolvedDecisionIdSet: Set<string>;
+  auctionBudget: number;
+  onChangeAuctionBudget: (n: number) => void;
+  readOnly: boolean;
   onSaveDecisionResolution: (resolution: DecisionResolution) => void;
   onReopenDecision: (decisionId: string) => void;
   questionsByTone: Record<QuestionTone, string>;
@@ -39,6 +46,10 @@ export function QuestionsTab({
   graph,
   ranker,
   resolutions,
+  resolvedDecisionIdSet,
+  auctionBudget,
+  onChangeAuctionBudget,
+  readOnly,
   onSaveDecisionResolution,
   onReopenDecision,
   questionsByTone,
@@ -52,32 +63,30 @@ export function QuestionsTab({
 }: QuestionsTabProps) {
   const [expandedWhy, setExpandedWhy] = useState<Record<string, boolean>>({});
   const [tone, setTone] = useState<QuestionTone>("whatsapp");
-
-  // Explicit decision resolution composer (never permits silent empty toggle)
   const [editingDecisionId, setEditingDecisionId] = useState<string | null>(null);
   const [resKind, setResKind] = useState<DecisionResolutionKind>("client_answer");
   const [resAnswerText, setResAnswerText] = useState("");
 
+  const auction = useMemo(
+    () => runAssumptionAuction(ranker, graph, auctionBudget, resolvedDecisionIdSet),
+    [ranker, graph, auctionBudget, resolvedDecisionIdSet]
+  );
+
   const nodes = Array.from(graph.nodes.values());
   const rootNodes = nodes.filter((n) => n.parents.length === 0);
   const childNodes = nodes.filter((n) => n.parents.length > 0);
-
   const isNodeResolved = (id: string) =>
     Boolean(resolutions[id]) || Boolean(graph.nodes.get(id)?.resolved);
 
   const svgWidth = 680;
   const rootSpacing = svgWidth / Math.max(1, rootNodes.length);
   const childSpacing = svgWidth / Math.max(1, childNodes.length);
-
   const posMap = new Map<string, { x: number; y: number }>();
-  rootNodes.forEach((n, idx) => {
-    posMap.set(n.id, { x: rootSpacing * idx + rootSpacing / 2, y: 42 });
-  });
-  childNodes.forEach((n, idx) => {
-    posMap.set(n.id, { x: childSpacing * idx + childSpacing / 2, y: 142 });
-  });
+  rootNodes.forEach((n, idx) => posMap.set(n.id, { x: rootSpacing * idx + rootSpacing / 2, y: 42 }));
+  childNodes.forEach((n, idx) => posMap.set(n.id, { x: childSpacing * idx + childSpacing / 2, y: 142 }));
 
   const openDecisionComposer = (decisionId: string) => {
+    if (readOnly) return;
     if (isNodeResolved(decisionId) && resolutions[decisionId]) {
       onReopenDecision(decisionId);
       setEditingDecisionId(null);
@@ -102,277 +111,152 @@ export function QuestionsTab({
   };
 
   const tierStyle = (tier: RankedQuestion["tier"]) => {
-    if (tier === "P0") {
-      return { bg: "var(--vermilion-soft)", color: "var(--vermilion)", border: "var(--vermilion)" };
-    }
-    if (tier === "P1") {
-      return { bg: "var(--amber-soft)", color: "var(--amber)", border: "var(--amber)" };
-    }
+    if (tier === "P0") return { bg: "var(--vermilion-soft)", color: "var(--vermilion)", border: "var(--vermilion)" };
+    if (tier === "P1") return { bg: "var(--amber-soft)", color: "var(--amber)", border: "var(--amber)" };
     return { bg: "var(--slate-soft)", color: "var(--slate-tag)", border: "var(--slate-tag)" };
   };
 
+  const selectedIds = new Set(auction.selectedQuestions.map((q) => q.id));
+
   return (
-    <div className="space-y-5">
-      {/* Live SVG Dependency Graph + Accessible List + Explicit Resolution Composer */}
-      <div className="studio-card rounded-2xl p-4" style={{ borderColor: "var(--rule)" }}>
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <div className="flex items-center gap-1.5">
-            <GitBranch className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
-            <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
-              Adaptive Clarification Dependency Graph
-            </h3>
+    <div className="space-y-5 animate-fade-up">
+      {/* Assumption Auction: Clarification Budget Optimiser */}
+      <div className="studio-panel p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sliders className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
+            <div>
+              <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
+                Assumption Auction — Question Budget
+              </h3>
+              <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                Select max questions to ask now; greedy marginal ranking packs maximum uncertainty reduction.
+              </p>
+            </div>
           </div>
-          <span className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-            Click a node to record an explicit client answer, N/A reason, or human decision
-          </span>
-        </div>
 
-        <div className="overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${svgWidth} 188`}
-            className="w-full min-w-[480px] h-auto"
-            role="img"
-            aria-label="Dependency graph of unresolved project decisions"
+          <button
+            type="button"
+            onClick={() =>
+              onCopyText(
+                auction.copyBatchText,
+                `Selected ${auction.selectedQuestions.length} question(s)`
+              )
+            }
+            disabled={auction.selectedQuestions.length === 0}
+            className="touch-target px-3 py-1.5 rounded text-xs font-semibold btn-mint-primary flex items-center gap-1.5 disabled:opacity-45"
           >
-            <defs>
-              <marker
-                id="depArrow"
-                markerWidth="6"
-                markerHeight="6"
-                refX="5"
-                refY="3"
-                orient="auto"
-              >
-                <path d="M0,0 L6,3 L0,6 Z" fill="currentColor" />
-              </marker>
-            </defs>
-
-            {/* Edges parent -> child */}
-            {childNodes.map((child) =>
-              child.parents.map((pId) => {
-                const from = posMap.get(pId);
-                const to = posMap.get(child.id);
-                if (!from || !to) return null;
-                const parentResolved = isNodeResolved(pId);
-                return (
-                  <line
-                    key={`${pId}->${child.id}`}
-                    x1={from.x}
-                    y1={from.y + 22}
-                    x2={to.x}
-                    y2={to.y - 22}
-                    stroke={parentResolved ? "var(--teal)" : "var(--ink-muted)"}
-                    strokeWidth="1.6"
-                    strokeDasharray={parentResolved ? undefined : "4 3"}
-                    markerEnd="url(#depArrow)"
-                  />
-                );
-              })
-            )}
-
-            {/* Nodes */}
-            {nodes.map((node) => {
-              const pos = posMap.get(node.id);
-              if (!pos) return null;
-              const resolved = isNodeResolved(node.id);
-              const suppressed =
-                !resolved && node.parents.some((p) => !isNodeResolved(p));
-              const boxWidth = Math.min(138, 92 + node.importance * 7);
-
-              return (
-                <g
-                  key={node.id}
-                  onClick={() => openDecisionComposer(node.id)}
-                  className="cursor-pointer"
-                >
-                  <rect
-                    x={pos.x - boxWidth / 2}
-                    y={pos.y - 20}
-                    width={boxWidth}
-                    height={40}
-                    rx={8}
-                    fill={
-                      resolved
-                        ? "var(--teal-soft)"
-                        : suppressed
-                        ? "var(--paper-subtle)"
-                        : "var(--paper-bg)"
-                    }
-                    stroke={
-                      resolved
-                        ? "var(--teal)"
-                        : suppressed
-                        ? "var(--rule-strong)"
-                        : "var(--vermilion)"
-                    }
-                    strokeWidth={resolved || !suppressed ? 1.6 : 1}
-                    opacity={suppressed ? 0.65 : 1}
-                  />
-                  <text
-                    x={pos.x}
-                    y={pos.y - 3}
-                    textAnchor="middle"
-                    fontSize="10"
-                    fontWeight="700"
-                    fill={resolved ? "var(--teal)" : "var(--ink)"}
-                  >
-                    {node.id} (W={node.importance})
-                  </text>
-                  <text
-                    x={pos.x}
-                    y={pos.y + 11}
-                    textAnchor="middle"
-                    fontSize="8.5"
-                    fill="var(--ink-secondary)"
-                  >
-                    {resolved ? "ANSWERED" : suppressed ? "SUPPRESSED" : "OPEN"}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Copy batch ({auction.selectedQuestions.length})</span>
+          </button>
         </div>
 
-        {/* Inline Explicit Decision Resolution Form */}
-        {editingDecisionId && (
-          <form
-            onSubmit={handleSubmitResolution}
-            className="mt-3 p-3 rounded-xl border space-y-2 animate-fade-in"
+        {/* Budget Presets + Custom Numeric Input */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span style={{ color: "var(--ink-muted)" }}>Max questions:</span>
+          {[
+            { label: "1", val: 1 },
+            { label: "3", val: 3 },
+            { label: "5", val: 5 },
+            { label: `All (${Math.max(1, ranker.active.length)})`, val: Math.max(1, ranker.active.length) },
+          ].map((preset) => {
+            const active = auctionBudget === preset.val;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => onChangeAuctionBudget(preset.val)}
+                className="px-2.5 py-1 rounded border font-mono-code font-semibold interactive-chip"
+                style={{
+                  backgroundColor: active ? "var(--ink)" : "var(--paper-bg)",
+                  color: active ? "var(--desk-bg)" : "var(--ink-secondary)",
+                  borderColor: active ? "var(--ink)" : "var(--rule)",
+                }}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+
+          <label className="inline-flex items-center gap-1.5 ml-auto text-[11px]">
+            <span style={{ color: "var(--ink-muted)" }}>Custom:</span>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={auctionBudget}
+              onChange={(e) => onChangeAuctionBudget(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+              aria-label="Custom question budget"
+              className="w-14 px-2 py-1 rounded border font-mono-code text-xs"
+              style={{
+                backgroundColor: "var(--paper-bg)",
+                borderColor: "var(--rule-strong)",
+                color: "var(--ink)",
+              }}
+            />
+          </label>
+        </div>
+
+        {/* Auction Metrics Row */}
+        <div
+          className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2.5 border-t text-xs"
+          style={{ borderColor: "var(--rule)" }}
+        >
+          <div>
+            <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>Selected / Deferred</div>
+            <div className="font-mono-code font-bold">
+              {auction.selectedQuestions.length} / {auction.deferredQuestions.length}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>Weighted Coverage</div>
+            <div className="font-mono-code font-bold" style={{ color: "var(--teal)" }}>
+              {auction.weightedUncertaintyCoveragePct}%
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>Estimated Effort</div>
+            <div className="font-mono-code font-bold">{auction.estimatedEffortPoints} pts</div>
+          </div>
+          <div>
+            <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>Covered != Resolved</div>
+            <div className="font-mono-code font-bold" style={{ color: "var(--amber)" }}>
+              {auction.selectedButUnresolvedCount} pending reply
+            </div>
+          </div>
+        </div>
+
+        {/* Critical Unresolved Decisions Outside Budget */}
+        {auction.uncoveredCriticalDecisions.length > 0 && (
+          <div
+            className="p-2.5 rounded border text-xs flex items-start gap-2"
             style={{
-              backgroundColor: "var(--paper-bg)",
-              borderColor: "var(--teal)",
+              backgroundColor: "var(--vermilion-soft)",
+              borderColor: "var(--vermilion)",
             }}
           >
-            <div className="flex items-center justify-between text-xs font-semibold">
-              <span>
-                Record decision for{" "}
-                <span className="font-mono-code" style={{ color: "var(--teal)" }}>
-                  {editingDecisionId}
-                </span>
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--vermilion)" }} aria-hidden="true" />
+            <div>
+              <strong style={{ color: "var(--vermilion)" }}>
+                Critical unresolved decisions outside this {auction.budget}-question budget:
+              </strong>{" "}
+              <span style={{ color: "var(--ink)" }}>
+                {auction.uncoveredCriticalDecisions.map((d) => `${d.id} (${d.label})`).join(", ")}
               </span>
-              <button
-                type="button"
-                onClick={() => setEditingDecisionId(null)}
-                className="text-xs underline"
-                style={{ color: "var(--ink-muted)" }}
-              >
-                Cancel
-              </button>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <select
-                value={resKind}
-                onChange={(e) => setResKind(e.target.value as DecisionResolutionKind)}
-                aria-label="Decision resolution type"
-                className="px-2.5 py-1.5 rounded-lg border text-xs"
-                style={{
-                  backgroundColor: "var(--paper-elevated)",
-                  borderColor: "var(--rule-strong)",
-                  color: "var(--ink)",
-                }}
-              >
-                <option value="client_answer">Client Answer</option>
-                <option value="explicit_exclusion">Explicit Exclusion</option>
-                <option value="not_applicable">Not Applicable (N/A)</option>
-                <option value="human_decision">Human Decision (Assumed)</option>
-              </select>
-              <input
-                type="text"
-                required
-                value={resAnswerText}
-                onChange={(e) => setResAnswerText(e.target.value)}
-                placeholder="Enter exact answer or N/A justification..."
-                aria-label="Decision resolution answer"
-                className="flex-1 px-3 py-1.5 rounded-lg border text-xs"
-                style={{
-                  backgroundColor: "var(--paper-elevated)",
-                  borderColor: "var(--rule-strong)",
-                  color: "var(--ink)",
-                }}
-              />
-              <button
-                type="submit"
-                disabled={!resAnswerText.trim()}
-                className="touch-target px-3 py-1.5 rounded-lg text-xs font-semibold text-white disabled:opacity-50"
-                style={{ backgroundColor: "var(--teal)" }}
-              >
-                Save decision
-              </button>
-            </div>
-          </form>
+          </div>
         )}
-
-        {/* Accessible Decision Control List */}
-        <details className="mt-2 text-xs">
-          <summary className="cursor-pointer font-medium" style={{ color: "var(--ink-secondary)" }}>
-            Accessible decision list &amp; recorded answers ({nodes.length} nodes)
-          </summary>
-          <ul className="mt-2 grid sm:grid-cols-2 gap-1.5">
-            {nodes.map((n) => {
-              const resolved = isNodeResolved(n.id);
-              const recRes = resolutions[n.id];
-              const waiting = n.parents.filter((p) => !isNodeResolved(p));
-              return (
-                <li
-                  key={n.id}
-                  className="p-2.5 rounded-lg border flex items-center justify-between gap-2"
-                  style={{ borderColor: "var(--rule)" }}
-                >
-                  <div className="min-w-0">
-                    <div className="font-mono-code font-semibold text-[11px]">
-                      {n.id} (W={n.importance}) {n.aiProposed ? "• AI" : ""}
-                    </div>
-                    <div className="truncate" style={{ color: "var(--ink-secondary)" }}>
-                      {n.label}
-                    </div>
-                    {recRes && (
-                      <div className="text-[10px] font-mono-code" style={{ color: "var(--teal)" }}>
-                        [{recRes.kind}] {recRes.answerText}
-                      </div>
-                    )}
-                    {waiting.length > 0 && !resolved && (
-                      <div className="text-[10px]" style={{ color: "var(--amber)" }}>
-                        Waiting on: {waiting.join(", ")}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => openDecisionComposer(n.id)}
-                    className="touch-target px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 flex items-center gap-1"
-                    style={{
-                      backgroundColor: resolved ? "var(--teal-soft)" : "var(--paper-bg)",
-                      borderColor: resolved ? "var(--teal)" : "var(--rule-strong)",
-                      color: resolved ? "var(--teal)" : "var(--ink)",
-                    }}
-                  >
-                    {recRes ? (
-                      <>
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Reopen</span>
-                      </>
-                    ) : resolved ? (
-                      <span>Verified</span>
-                    ) : (
-                      <span>Answer</span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </details>
       </div>
 
-      {/* Greedy Marginal-Coverage Ranked Active Questions Queue */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
-            Greedy Marginal-Coverage Question Queue ({ranker.active.length} active)
-          </h3>
+      {/* Prioritised Questions (Selected Batch vs Deferred) */}
+      <div className="studio-panel divide-y" style={{ borderColor: "var(--rule)" }}>
+        <div className="px-4 py-2.5 flex items-center justify-between text-xs">
+          <span className="font-mono-code font-bold uppercase tracking-wider">
+            Greedy Marginal-Coverage Queue ({ranker.active.length} active)
+          </span>
           {ranker.deduped.length > 0 && (
             <span className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-              {ranker.deduped.length} redundant deduped
+              {ranker.deduped.length} redundant collapsed
             </span>
           )}
         </div>
@@ -380,11 +264,15 @@ export function QuestionsTab({
         {ranker.active.map((q, idx) => {
           const st = tierStyle(q.tier);
           const openWhy = Boolean(expandedWhy[q.id]);
+          const inBatch = selectedIds.has(q.id);
           return (
             <div
               key={q.id}
-              className="studio-card rounded-2xl p-4"
-              style={{ borderColor: "var(--rule)" }}
+              className="p-3.5 transition-all"
+              style={{
+                opacity: inBatch ? 1 : 0.62,
+                borderLeft: inBatch ? "3px solid var(--teal)" : "3px solid transparent",
+              }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -394,34 +282,35 @@ export function QuestionsTab({
                   >
                     {q.tier} &bull; #{idx + 1}
                   </span>
-                  <span className="text-xs font-mono-code font-bold" style={{ color: "var(--ink)" }}>
-                    Marginal Score: {q.score.toFixed(2)}
+                  <span
+                    className="text-[10px] font-mono-code px-1.5 py-0.5 rounded border"
+                    style={{
+                      borderColor: inBatch ? "var(--teal)" : "var(--rule)",
+                      color: inBatch ? "var(--teal)" : "var(--ink-muted)",
+                    }}
+                  >
+                    {inBatch ? "IN AUCTION BATCH" : "DEFERRED"}
                   </span>
-                  {q.unlocksCount > 0 && (
-                    <span
-                      className="text-[10px] font-mono-code px-1.5 py-0.5 rounded border"
-                      style={{ borderColor: "var(--teal)", color: "var(--teal)" }}
-                    >
-                      Unlocks {q.unlocksCount} downstream decision(s)
-                    </span>
-                  )}
+                  <span className="text-xs font-mono-code font-semibold">
+                    Gain: {q.score.toFixed(2)}
+                  </span>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setExpandedWhy((prev) => ({ ...prev, [q.id]: !prev[q.id] }))
-                  }
+                  onClick={() => setExpandedWhy((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
                   aria-expanded={openWhy}
-                  className="touch-target px-2.5 py-1 rounded-lg text-xs font-medium border flex items-center gap-1"
+                  className="px-2 py-1 rounded text-[11px] border flex items-center gap-1"
                   style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
                 >
                   <span>Why this rank</span>
-                  {openWhy ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  {openWhy ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
               </div>
 
-              <p className="text-sm font-medium mb-2">{q.prompt}</p>
+              <p className="text-sm font-medium mb-2" style={{ color: "var(--ink)" }}>
+                {q.prompt}
+              </p>
 
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 {q.options.map((opt) => (
@@ -441,17 +330,13 @@ export function QuestionsTab({
 
               {openWhy && (
                 <div
-                  className="mt-2.5 p-2.5 rounded-lg border text-xs font-mono-code space-y-1"
-                  style={{
-                    backgroundColor: "var(--paper-bg)",
-                    borderColor: "var(--rule)",
-                  }}
+                  className="mt-2.5 p-2.5 rounded border text-[11px] font-mono-code space-y-1 animate-fade-in"
+                  style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}
                 >
                   <div>Formula: {q.whyThisRank}</div>
                   {q.contributions.map((c) => (
                     <div key={c.decisionId} style={{ color: "var(--ink-secondary)" }}>
-                      &bull; {c.decisionId} ({c.decisionLabel}): remaining={c.remainingImportance} (base{" "}
-                      {c.importance}) &times; relevance {c.relevance} = {c.product.toFixed(2)}
+                      &bull; {c.decisionId} ({c.decisionLabel}): remaining={c.remainingImportance} &times; rel={c.relevance} = {c.product.toFixed(2)}
                     </div>
                   ))}
                 </div>
@@ -460,46 +345,223 @@ export function QuestionsTab({
           );
         })}
 
-        {/* Suppressed Child Questions */}
         {ranker.suppressed.length > 0 && (
-          <div className="space-y-1.5 pt-1">
-            <h4 className="text-xs font-mono-code uppercase" style={{ color: "var(--ink-muted)" }}>
+          <div className="p-3.5 space-y-1.5" style={{ backgroundColor: "var(--paper-bg)" }}>
+            <div className="text-[11px] font-mono-code uppercase font-semibold" style={{ color: "var(--ink-muted)" }}>
               Suppressed Until Parent Decision Resolves ({ranker.suppressed.length})
-            </h4>
+            </div>
             {ranker.suppressed.map((sq) => (
-              <div
-                key={sq.id}
-                className="rounded-xl border p-3 opacity-80"
-                style={{
-                  backgroundColor: "var(--paper-subtle)",
-                  borderColor: "var(--rule)",
-                }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1">
-                  <span className="font-mono-code font-semibold" style={{ color: "var(--amber)" }}>
-                    waiting on: {sq.suppressedBy.join(", ")}
-                  </span>
-                  <span className="font-mono-code" style={{ color: "var(--ink-muted)" }}>
-                    Potential score: {sq.score.toFixed(2)}
-                  </span>
-                </div>
-                <p className="text-xs" style={{ color: "var(--ink-secondary)" }}>
-                  {sq.prompt}
-                </p>
+              <div key={sq.id} className="text-xs flex flex-wrap justify-between gap-2 py-1">
+                <span style={{ color: "var(--ink-secondary)" }}>{sq.prompt}</span>
+                <span className="font-mono-code text-[11px]" style={{ color: "var(--amber)" }}>
+                  waiting on: {sq.suppressedBy.join(", ")} (score {sq.score.toFixed(2)})
+                </span>
               </div>
             ))}
           </div>
         )}
       </div>
 
+      {/* Dependency Graph + Explicit Answer Recording */}
+      <div className="studio-panel p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <GitBranch className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
+            <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
+              Decision Dependency Graph
+            </h3>
+          </div>
+          <span className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+            Click a node to record an explicit client answer or reopen
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <svg
+            viewBox={`0 0 ${svgWidth} 188`}
+            className="w-full min-w-[460px] h-auto"
+            role="img"
+            aria-label="Dependency graph of unresolved project decisions"
+          >
+            <defs>
+              <marker id="depArrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                <path d="M0,0 L6,3 L0,6 Z" fill="currentColor" />
+              </marker>
+            </defs>
+            {childNodes.map((child) =>
+              child.parents.map((pId) => {
+                const from = posMap.get(pId);
+                const to = posMap.get(child.id);
+                if (!from || !to) return null;
+                const parentResolved = isNodeResolved(pId);
+                return (
+                  <line
+                    key={`${pId}->${child.id}`}
+                    x1={from.x}
+                    y1={from.y + 22}
+                    x2={to.x}
+                    y2={to.y - 22}
+                    stroke={parentResolved ? "var(--teal)" : "var(--ink-muted)"}
+                    strokeWidth="1.5"
+                    strokeDasharray={parentResolved ? undefined : "4 3"}
+                    markerEnd="url(#depArrow)"
+                  />
+                );
+              })
+            )}
+            {nodes.map((node) => {
+              const pos = posMap.get(node.id);
+              if (!pos) return null;
+              const resolved = isNodeResolved(node.id);
+              const suppressed = !resolved && node.parents.some((p) => !isNodeResolved(p));
+              const boxWidth = Math.min(136, 92 + node.importance * 7);
+              return (
+                <g
+                  key={node.id}
+                  onClick={() => openDecisionComposer(node.id)}
+                  className={readOnly ? "" : "cursor-pointer"}
+                >
+                  <rect
+                    x={pos.x - boxWidth / 2}
+                    y={pos.y - 20}
+                    width={boxWidth}
+                    height={40}
+                    rx={6}
+                    fill={resolved ? "var(--teal-soft)" : suppressed ? "var(--paper-subtle)" : "var(--paper-bg)"}
+                    stroke={resolved ? "var(--teal)" : suppressed ? "var(--rule)" : "var(--vermilion)"}
+                    strokeWidth={1.4}
+                    opacity={suppressed ? 0.65 : 1}
+                  />
+                  <text
+                    x={pos.x}
+                    y={pos.y - 3}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fontWeight="700"
+                    fill={resolved ? "var(--teal)" : "var(--ink)"}
+                  >
+                    {node.id} (W={node.importance})
+                  </text>
+                  <text x={pos.x} y={pos.y + 11} textAnchor="middle" fontSize="8.5" fill="var(--ink-secondary)">
+                    {resolved ? "ANSWERED" : suppressed ? "SUPPRESSED" : "OPEN"}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        {editingDecisionId && !readOnly && (
+          <form
+            onSubmit={handleSubmitResolution}
+            className="p-3 rounded border space-y-2 animate-fade-in"
+            style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--teal)" }}
+          >
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span>
+                Record explicit answer for <code style={{ color: "var(--teal)" }}>{editingDecisionId}</code>
+              </span>
+              <button type="button" onClick={() => setEditingDecisionId(null)} className="text-xs underline">
+                Cancel
+              </button>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <select
+                value={resKind}
+                onChange={(e) => setResKind(e.target.value as DecisionResolutionKind)}
+                aria-label="Decision resolution type"
+                className="px-2.5 py-1.5 rounded border text-xs"
+                style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule-strong)", color: "var(--ink)" }}
+              >
+                <option value="client_answer">Client Answer</option>
+                <option value="explicit_exclusion">Explicit Exclusion</option>
+                <option value="not_applicable">Not Applicable (N/A)</option>
+                <option value="human_decision">Human Decision (Assumed)</option>
+              </select>
+              <input
+                type="text"
+                required
+                value={resAnswerText}
+                onChange={(e) => setResAnswerText(e.target.value)}
+                placeholder="Enter exact answer or N/A reason..."
+                aria-label="Decision resolution answer"
+                className="flex-1 px-2.5 py-1.5 rounded border text-xs"
+                style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule-strong)", color: "var(--ink)" }}
+              />
+              <button
+                type="submit"
+                disabled={!resAnswerText.trim()}
+                className="px-3 py-1.5 rounded text-xs font-semibold btn-mint-primary disabled:opacity-45"
+              >
+                Save decision
+              </button>
+            </div>
+          </form>
+        )}
+
+        <details className="text-xs">
+          <summary className="cursor-pointer font-medium" style={{ color: "var(--ink-secondary)" }}>
+            Accessible decision list &amp; recorded answers ({nodes.length} nodes)
+          </summary>
+          <ul className="mt-2 grid sm:grid-cols-2 gap-1.5">
+            {nodes.map((n) => {
+              const resolved = isNodeResolved(n.id);
+              const recRes = resolutions[n.id];
+              const waiting = n.parents.filter((p) => !isNodeResolved(p));
+              return (
+                <li key={n.id} className="p-2.5 rounded border flex items-center justify-between gap-2" style={{ borderColor: "var(--rule)" }}>
+                  <div className="min-w-0">
+                    <div className="font-mono-code font-semibold text-[11px]">
+                      {n.id} (W={n.importance})
+                    </div>
+                    <div className="truncate" style={{ color: "var(--ink-secondary)" }}>{n.label}</div>
+                    {recRes && (
+                      <div className="text-[10px] font-mono-code" style={{ color: "var(--teal)" }}>
+                        [{recRes.kind}] {recRes.answerText}
+                      </div>
+                    )}
+                    {waiting.length > 0 && !resolved && (
+                      <div className="text-[10px]" style={{ color: "var(--amber)" }}>
+                        Waiting on: {waiting.join(", ")}
+                      </div>
+                    )}
+                  </div>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => openDecisionComposer(n.id)}
+                      className="px-2.5 py-1 rounded text-[11px] font-semibold border shrink-0 flex items-center gap-1"
+                      style={{
+                        backgroundColor: resolved ? "var(--teal-soft)" : "var(--paper-bg)",
+                        borderColor: resolved ? "var(--teal)" : "var(--rule-strong)",
+                        color: resolved ? "var(--teal)" : "var(--ink)",
+                      }}
+                    >
+                      {recRes ? (
+                        <>
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reopen</span>
+                        </>
+                      ) : resolved ? (
+                        <span>Verified</span>
+                      ) : (
+                        <span>Answer</span>
+                      )}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      </div>
+
       {/* Client Ping Preview */}
-      <div className="studio-card rounded-2xl p-4" style={{ borderColor: "var(--rule)" }}>
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+      <div className="studio-panel p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <MessageCircle className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
-            <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
-              Client Ping Preview
-            </h3>
+            <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">Client Ping Preview</h3>
           </div>
           <div className="flex items-center gap-1.5">
             {(["whatsapp", "email", "markdown"] as const).map((t) => (
@@ -507,11 +569,11 @@ export function QuestionsTab({
                 key={t}
                 type="button"
                 onClick={() => setTone(t)}
-                className="touch-target px-2.5 py-1 rounded-lg text-xs font-semibold capitalize border"
+                className="px-2.5 py-1 rounded text-xs font-semibold capitalize border"
                 style={{
                   backgroundColor: tone === t ? "var(--ink)" : "var(--paper-bg)",
-                  color: tone === t ? "var(--paper-elevated)" : "var(--ink)",
-                  borderColor: "var(--rule-strong)",
+                  color: tone === t ? "var(--desk-bg)" : "var(--ink-secondary)",
+                  borderColor: tone === t ? "var(--ink)" : "var(--rule)",
                 }}
               >
                 {t}
@@ -520,19 +582,17 @@ export function QuestionsTab({
             <button
               type="button"
               onClick={() => onCopyText(questionsByTone[tone], `${tone} questions`)}
-              className="touch-target px-3 py-1 rounded-lg text-xs font-semibold text-white flex items-center gap-1"
-              style={{ backgroundColor: "var(--teal)" }}
+              className="px-3 py-1 rounded text-xs font-semibold btn-mint-primary flex items-center gap-1"
             >
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Copy</span>
             </button>
           </div>
         </div>
-
         <div
-          className="p-3.5 rounded-xl border text-xs whitespace-pre-wrap leading-relaxed"
+          className="p-3 rounded border text-xs whitespace-pre-wrap leading-relaxed"
           style={{
-            backgroundColor: tone === "whatsapp" ? "var(--teal-soft)" : "var(--paper-bg)",
+            backgroundColor: "var(--paper-bg)",
             borderColor: tone === "whatsapp" ? "var(--teal)" : "var(--rule)",
             color: "var(--ink)",
           }}
@@ -541,111 +601,84 @@ export function QuestionsTab({
         </div>
       </div>
 
-      {/* Delta-Patcher: Propose -> Approve / Reject */}
-      <div className="studio-card rounded-2xl p-4 space-y-3" style={{ borderColor: "var(--rule)" }}>
-        <div>
-          <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider mb-1">
-            Client Reply Delta-Patcher
-          </h3>
-          <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
-            Paste your client&apos;s follow-up reply to preview proposed upgrades anchored to the new
-            reply source. Nothing changes until you explicitly approve.
-          </p>
-        </div>
-
-        <label htmlFor="client-reply-input" className="sr-only">
-          Paste client reply
-        </label>
-        <textarea
-          id="client-reply-input"
-          rows={3}
-          value={replyDraft}
-          onChange={(e) => onChangeReplyDraft(e.target.value)}
-          placeholder='e.g. "Option A WhatsApp order, 5 pages, launch 20 December, we will send copy and photos."'
-          className="w-full rounded-xl border p-2.5 text-sm font-serif-paper"
-          style={{
-            backgroundColor: "var(--paper-bg)",
-            borderColor: "var(--rule-strong)",
-            color: "var(--ink)",
-          }}
-        />
-
-        <button
-          type="button"
-          onClick={onGeneratePatchProposals}
-          disabled={!replyDraft.trim()}
-          className="touch-target btn-primary-redline px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
-        >
-          Apply reply (preview proposed changes)
-        </button>
-
-        {proposedPatches.length > 0 && (
-          <div className="space-y-2 pt-2 border-t" style={{ borderColor: "var(--rule)" }}>
-            <h4 className="text-xs font-mono-code font-bold uppercase" style={{ color: "var(--vermilion)" }}>
-              Proposed Changes ({proposedPatches.length})
-            </h4>
-            {proposedPatches.map((p) => (
-              <div
-                key={p.patchId}
-                className="p-3 rounded-xl border text-xs space-y-1.5"
-                style={{
-                  backgroundColor:
-                    p.decisionState === "approved"
-                      ? "var(--teal-soft)"
-                      : p.decisionState === "rejected"
-                      ? "var(--paper-subtle)"
-                      : "var(--paper-bg)",
-                  borderColor:
-                    p.decisionState === "approved" ? "var(--teal)" : "var(--rule-strong)",
-                }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold">
-                    {p.previousStatus.toUpperCase()} &rarr; {p.proposedStatus.toUpperCase()} (v2):{" "}
-                    {p.proposedStatement}
-                  </span>
-                  <span className="font-mono-code text-[10px] uppercase">{p.decisionState}</span>
-                </div>
-                <div className="grid sm:grid-cols-2 gap-2 text-[11px]" style={{ color: "var(--ink-secondary)" }}>
-                  <div>
-                    <strong>Original quote:</strong>{" "}
-                    {p.originalQuote ? `"${p.originalQuote}"` : "None (was missing)"}
-                  </div>
-                  <div>
-                    <strong>Reply ({p.replySourceId}):</strong> &ldquo;{p.replyQuote}&rdquo;
-                    {p.replyOffsets ? ` @${p.replyOffsets[0]}..${p.replyOffsets[1]}` : ""}
-                  </div>
-                </div>
-                <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                  {p.explanation}
-                </div>
-                {p.decisionState === "pending" && (
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => onApprovePatch(p.patchId)}
-                      className="touch-target px-3 py-1 rounded-lg text-xs font-semibold text-white flex items-center gap-1"
-                      style={{ backgroundColor: "var(--teal)" }}
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Approve</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRejectPatch(p.patchId)}
-                      className="touch-target px-3 py-1 rounded-lg text-xs font-semibold border flex items-center gap-1"
-                      style={{ borderColor: "var(--vermilion)", color: "var(--vermilion)" }}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Reject</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+      {/* Delta-Patcher */}
+      {!readOnly && (
+        <div className="studio-panel p-4 space-y-3">
+          <div>
+            <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider mb-1">
+              Client Reply Delta-Patcher
+            </h3>
+            <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
+              Paste a client follow-up reply to stage anchored v2 updates. Nothing enters scope until approved.
+            </p>
           </div>
-        )}
-      </div>
+          <label htmlFor="client-reply-input" className="sr-only">Paste client reply</label>
+          <textarea
+            id="client-reply-input"
+            rows={3}
+            value={replyDraft}
+            onChange={(e) => onChangeReplyDraft(e.target.value)}
+            placeholder='e.g. "Option A WhatsApp order, 5 pages, launch 20 December, we will send copy and photos."'
+            className="w-full rounded border p-2.5 text-sm font-serif-paper"
+            style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule-strong)", color: "var(--ink)" }}
+          />
+          <button
+            type="button"
+            onClick={onGeneratePatchProposals}
+            disabled={!replyDraft.trim()}
+            className="touch-target px-4 py-1.5 rounded text-xs font-semibold btn-mint-primary disabled:opacity-45"
+          >
+            Apply reply (preview proposed changes)
+          </button>
+
+          {proposedPatches.length > 0 && (
+            <div className="space-y-2 pt-2 border-t" style={{ borderColor: "var(--rule)" }}>
+              {proposedPatches.map((p) => (
+                <div
+                  key={p.patchId}
+                  className="p-3 rounded border text-xs space-y-1.5"
+                  style={{
+                    backgroundColor: p.decisionState === "approved" ? "var(--teal-soft)" : "var(--paper-bg)",
+                    borderColor: p.decisionState === "approved" ? "var(--teal)" : "var(--rule)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                    <span>
+                      {p.previousStatus.toUpperCase()} &rarr; {p.proposedStatus.toUpperCase()}: {p.proposedStatement}
+                    </span>
+                    <span className="font-mono-code text-[10px] uppercase">{p.decisionState}</span>
+                  </div>
+                  <div className="text-[11px]" style={{ color: "var(--ink-secondary)" }}>
+                    Reply ({p.replySourceId}): &ldquo;{p.replyQuote}&rdquo;
+                    {p.replyOffsets ? ` @${p.replyOffsets[0]}..${p.replyOffsets[1]}` : ""} &mdash; {p.explanation}
+                  </div>
+                  {p.decisionState === "pending" && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onApprovePatch(p.patchId)}
+                        className="px-3 py-1 rounded text-xs font-semibold btn-mint-primary flex items-center gap-1"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Approve</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRejectPatch(p.patchId)}
+                        className="px-3 py-1 rounded text-xs font-semibold border flex items-center gap-1"
+                        style={{ borderColor: "var(--vermilion)", color: "var(--vermilion)" }}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Reject</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

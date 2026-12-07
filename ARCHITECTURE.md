@@ -20,8 +20,11 @@ BriefReady enforces an **untrusted-extraction vs deterministic-verification** bo
    - `reply_offsets` only annotate the corresponding reply `SourceMessage` in `PaperDocumentPane`, preventing reply offsets from highlighting unrelated characters in the original request.
    - Changes require explicit user approval (`Propose -> Approve / Reject`).
 
-4. **Adaptive Planning Layer (`src/engine/graph.ts`, `src/engine/rank.ts`, `src/engine/readiness.ts`, `src/engine/simulator.ts`)**
+4. **Adaptive Planning, Auction & Assumption Control (`src/engine/graph.ts`, `src/engine/rank.ts`, `src/engine/auction.ts`, `src/engine/assumptions.ts`, `src/engine/timeline.ts`, `src/engine/readiness.ts`, `src/engine/simulator.ts`)**
    - Plain TypeScript adjacency-list DAG with 3-color DFS cycle detection and duplicate/invalid-parent rejection.
    - Domain relevance pruning removes payment/auth questions for unrelated static sites.
    - Greedy marginal-coverage ranking discounts covered uncertainty iteratively without falsely resolving decisions.
-   - Scope Collision Lab maps ambiguous phrases to pre-built, zero-eval React workflow primitives.
+   - **Assumption Auction** selects the top `k` marginal-gain questions under a user-chosen question limit while highlighting uncovered critical decisions.
+   - **Silent Assumption Detector** flags unstated implementation risks separately from Confirmed Scope and explicit exclusions without duplicating existing questions.
+   - **Scope Time Machine Lite** records bounded read-only workspace snapshots (`MAX_TIMELINE_SNAPSHOTS = 20`).
+   - **Scope Collision Lab** maps ambiguous phrases to pre-built, zero-eval React workflow primitives.

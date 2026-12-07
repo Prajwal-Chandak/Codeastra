@@ -390,3 +390,56 @@ export interface DeltaPatchResult {
     explanation: string;
   }>;
 }
+
+export interface AssumptionAuctionResult {
+  budget: number;
+  maxEligibleCount: number;
+  selectedQuestions: RankedQuestion[];
+  deferredQuestions: RankedQuestion[];
+  coveredDecisionIds: string[];
+  uncoveredCriticalDecisions: DecisionNode[];
+  selectedButUnresolvedCount: number;
+  weightedUncertaintyCoveragePct: number;
+  estimatedEffortPoints: number;
+  copyBatchText: string;
+}
+
+export interface SilentAssumption {
+  id: string;
+  title: string;
+  category: Category;
+  whyArises: string;
+  supportingEvidenceFound: boolean;
+  evidenceNote: string;
+  relatedDecisionId?: string;
+  suggestedQuestion: string;
+  questionOptions: string[];
+  status: "active" | "dismissed" | "queued";
+}
+
+export type TimelineTrigger =
+  | "initial"
+  | "requirement_confirmed"
+  | "requirement_edited"
+  | "requirement_held"
+  | "decision_resolved"
+  | "decision_reopened"
+  | "reply_patched"
+  | "manual_added";
+
+export interface TimelineSnapshot {
+  version: number;
+  timestamp: string;
+  trigger: TimelineTrigger;
+  description: string;
+  readinessScore: number;
+  readinessLabel: string;
+  confirmedCount: number;
+  unclearCount: number;
+  missingCount: number;
+  excludedCount: number;
+  records: RequirementRecord[];
+  resolutions: Record<string, DecisionResolution>;
+  acceptanceConditions: AcceptanceCondition[];
+}
+

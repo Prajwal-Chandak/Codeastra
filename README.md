@@ -1,101 +1,115 @@
-# BriefReady — Scope Intelligence
+# BriefReady — Intelligence Studio
 
-> **Don't build on assumptions. Build on clarity.**
+> **Clarity before code.**
+> *(Tagline: Don't build on assumptions. Build on clarity.)*
 
-BriefReady is a deterministic-first **requirement intelligence and scope verification workbench** built for **CodeAstra India 2026** (Team **PC@27**, solo builder). Instead of summarizing messy client messages with an unguarded chatbot, BriefReady anchors every extracted claim to verbatim source spans, rejects unsupported or semantically mismatched claims, lets teams test competing interpretations before coding, minimizes client follow-up questions via a dependency graph, and compiles approved scope into observable acceptance conditions.
+**Public Deployment Status:** Repository configured for GitHub-to-Vercel deployment ([`vercel.json`](vercel.json)); see [DEPLOYMENT.md](DEPLOYMENT.md) for deployment setup. *(No live URL is claimed until deployed and verified directly.)*
+
+BriefReady is a deterministic-first **requirement intelligence and scope verification studio** built for **CodeAstra India 2026** (Team **PC@27**, solo builder). Instead of summarizing messy client messages with an unguarded chatbot, BriefReady anchors every extracted claim to verbatim source spans, rejects unsupported or semantically mismatched claims, lets teams test competing interpretations before coding, optimizes client clarification budgets, detects unstated assumptions, and compiles approved scope into observable acceptance conditions.
 
 ---
 
 ## 1. Problem Definition
 
-Freelancers, solo engineers, and small web agencies frequently receive unstructured client requests over WhatsApp, email, or chat (e.g., *"Build a modern clinic website quickly with appointment booking"*). Generic LLM summaries silently convert vague wishes (*"modern"*, *"quickly"*), unconfirmed options (*"maybe chatbot"*), and missing ownership or deadline decisions into confident-sounding project plans. When those unverified assumptions reach implementation, teams hit mid-build rework, missed deadlines, and scope disputes.
+Freelancers, solo engineers, and small web agencies routinely receive unstructured client requests over WhatsApp, email, or chat (e.g., *"We need a modern restaurant website with online ordering. It should be simple and ready ASAP."*). Generic LLM summaries silently convert vague wishes (*"modern"*, *"simple"*, *"ASAP"*), tentative ideas (*"maybe chatbot"*), and missing ownership or deadline decisions into confident-sounding plans. When unverified assumptions reach development, teams hit mid-build rework, missed deadlines, and scope disputes.
 
 ## 2. Target Users
 
 - **Independent Freelance Developers & Solo Builders** scoping client websites, SaaS MVPs, booking tools, and e-commerce builds.
-- **Small Web & Product Agencies** needing fast client-ready clarification pings and verifiable briefs without heavyweight enterprise PM tooling.
-- **Technical Founders / Product Leads** translating stakeholder chat threads into testable acceptance conditions.
+- **Small Web & Product Agencies** needing fast client-ready clarification batches and verifiable briefs without heavyweight enterprise PM tooling.
+- **Technical Founders / Product Leads** converting stakeholder threads into testable acceptance criteria.
 
-## 3. Product Overview (Redline Desk)
+## 3. Product Overview (Intelligence Studio)
 
-BriefReady treats the pasted client request like a legal contract on a **Redline Desk**:
-- **Screen 0 (Instant Intake)**: Paste any client message (up to 8,000 chars) with zero login. A live deterministic **Vagueness Radar** underlines subjective adjectives, relative timing phrases, unbounded catch-alls, and tentative clauses before any network call. Includes quick sample requests, optional PII masking (`[EMAIL_N]`, `[PHONE_N]`, `[AMOUNT_N]`), online Gemini extraction, and a zero-API **Local-only analysis** mode.
-- **Screen 1 (Split Workbench)**:
-  - **Left Sticky Pane (Immutable Sources)**: Displays verbatim original requests and follow-up client replies with source-message switching, bidirectional X-ray span highlighting (`Confirmed`, `Unclear`, `Excluded + "not wanted"`, `Tentative`), and clickable margin notes.
-  - **Right Pane (`1`–`4` Keyboard Tabs)**: **Evidence**, **Scope Lab**, **Questions**, and **Brief & DoD**.
+BriefReady pairs a **zero-login Studio Landing** with a **fluid three-region Intelligence Studio**:
+
+- **Landing Screen (`Screen0Intake`)**:
+  - Focused **CLIENT REQUEST** editor (8,000-char cap) with **Paste from clipboard**, **Clear**, real-time **Vagueness Radar** phrase underlining, optional **PII Masking** (`[EMAIL_N]`, `[PHONE_N]`, `[AMOUNT_N]`), quick sample presets (`Restaurant`, `Healthcare`, `E-commerce`, plus all 6 samples), and both **Analyse request** (online Gemini proxy) and **Local-only analysis** modes.
+  - Coordinated **Obsidian Charcoal** dark theme and **Warm Paper** light theme toggle.
+- **Three-Region Studio Workspace (`1`–`7` + `Ctrl/Cmd + K` Command Palette)**:
+  - **Collapsible Navigation Rail**: **Overview** (`1`), **Evidence Review** (`2`), **Scope Lab** (`3`), **Clarifications** (`4`), **Acceptance** (`5`), **Final Brief** (`6`), and **Reliability Lab** (`7`).
+  - **Left Source Panel (Collapsible & Resizable)**: Canonical multi-source viewer (`Original Request` `src_orig` and `Client Reply #N` `src_reply_N`) with bi-directional X-ray highlighting and Margin Notes.
+  - **Center Workspace**: Active engineering view.
+  - **Right Contextual Inspector (Collapsible)**: Live quote offsets, semantic support, Gate 1–4 status, revision history, and quick Confirm / Hold actions.
 
 ## 4. Actual Working Features
 
-- **Canonical Multi-Source Tracking**: Distinguishes `Original Request` (`src_orig`) from subsequent `Client Reply #N` (`src_reply_N`) so follow-up reply offsets highlight reply text rather than unrelated characters in the original message.
-- **Editable Audit Cards & Revision History**: Users can Confirm, Edit (invalidating stale quotes and resetting confirmed status), or Hold requirements, add Builder-Proposed items, remove items with Undo, and inspect full Gate 1–4 receipts and version history.
-- **Client Reply Delta-Patcher**: Two-step `Propose -> Approve / Reject` flow parses client answers, flags contradictions with existing confirmed requirements (e.g., `5 pages` vs `1 page`), and upgrades approved items cleanly.
-- **Decision Debt Meter (Heuristic)**: Six-axis readiness score (`Scope/Pages`, `Core Features`, `Content/Hosting Owner`, `Design`, `Timeline`, `Definition of Done`) that accounts for partial confirmation, explicit `not_applicable` decisions, open conflicts, and suppressed critical blockers—explicitly forbidding `"Ready to Build"` while P0/critical items remain open.
-- **Export & Print**: Live-synced deliverables checklist (separating *Scope Confirmed* from *Implementation Completed*), conflict-aware editable brief Markdown textarea, Copy buttons, `.md` / `.txt` download, Print-to-PDF CSS, Light/Dark theme toggle, and opt-in Zod-validated `localStorage` persistence.
+- **Canonical Multi-Source Tracking**: Distinguishes `src_orig` from `src_reply_N` so reply offsets highlight follow-up messages rather than unrelated original characters.
+- **Structured Evidence Rows & Revision History**: Keyboard-navigable (`↑`/`↓`) rows, inline quote references, expandable Gate receipts, Confirm / Builder Approve / Edit (invalidating stale quotes) / Hold controls, manual Builder-Proposed additions, and Undo on deletion.
+- **Silent Assumption Detector (`Evidence Review`)**: Context-aware detector flagging plausible unstated expectations (accounts, payment gateway, admin panel, notifications, inventory, delivery) separately from Confirmed Scope and explicit exclusions, with **Dismiss** or non-duplicate **Convert to clarification** actions.
+- **Assumption Auction (`Clarifications`)**: Interactive clarification-budget optimizer (`1`, `3`, `5`, `All`, or custom limit) reusing greedy marginal-coverage ranking to select the highest-value question batch, compute weighted uncertainty coverage and heuristic effort, flag critical unresolved decisions outside budget, and copy only the selected batch.
+- **Scope Time Machine Lite (`Overview`)**: Records bounded snapshots (max 20) across initial analysis, edits, confirmations, resolved decisions, and accepted replies, enabling read-only historical inspection without overwriting live workspace state.
+- **Client Reply Delta-Patcher**: Two-step `Propose -> Approve / Reject` flow parses client answers and detects contradictions against already-confirmed items.
+- **Decision Debt Meter (Heuristic)**: Six-axis readiness score accounting for partial confirmation, `not_applicable` resolutions, open conflicts, and suppressed critical blockers—explicitly forbidding `"Ready to Build"` while P0/critical items remain open.
+- **Final Brief Document Editor**: Focus Mode, Edit vs Client View toggle, document outline, conflict-aware preservation of manual edits, Scope vs Implementation Completion checklist sync, `.md` / `.txt` downloads, and Print/PDF CSS.
+- **Opt-In Local Persistence & Privacy**: Zod-validated `localStorage` draft saving/restoration and complete data-clearing controls.
 
 ## 5. Three Original Flagship Innovations
 
-1. **Evidence-Locked Requirement Compiler**: Four deterministic gates (`Gate 1: Source & Substring Span`, `Gate 2: Claim-to-Evidence Semantic, Entity, Numeric, Actor, Negation & Modality Guard`, `Gate 3: Human Lock & Provenance Separation`, `Gate 4: Brief Compiler Invariants`).
-2. **Parallel Scope Simulator → Scope Collision Lab**: Anchors competing `HYPOTHETICAL` interpretations (Option A vs Option B) directly to high-variance phrases without leaking hypothetical ideas into confirmed scope.
-3. **Clarification Compression Engine**: Dependency-aware DAG + Greedy Marginal-Coverage question ranker that suppresses child questions until parent decisions resolve, discounts redundant coverage, and formats top P0/P1/P2 questions into WhatsApp, Email, and Markdown pings.
+1. **Evidence-Locked Requirement Compiler**: Four deterministic gates (`Gate 1: Source & Exact Span`, `Gate 2: Conservative Semantic, Entity, Numeric, Actor, Negation & Modality Guard`, `Gate 3: Human Lock & Provenance Separation`, `Gate 4: Compiler Invariants`).
+2. **Parallel Scope Simulator → Scope Collision Lab**: Anchors competing `HYPOTHETICAL` Option A vs Option B branches directly to ambiguous phrases without leaking hypothetical ideas into confirmed scope.
+3. **Clarification Compression Engine**: Validated dependency DAG + Greedy Marginal-Coverage question ranker suppressing child questions until parents resolve and discounting covered uncertainty without falsely resolving decisions.
 
-## 6. Newly Implemented Round 2 Innovations
+## 6. Newly Implemented Innovations
 
-1. **Conservative Claim-to-Evidence Validator & Compiler Invariant Enforcement**: Prevents valid verbatim quotes from certifying unrelated claims (e.g., `"Build an AI chatbot"` on quote `"Build a contact form"`) and ensures user edits invalidate prior evidence both in `editRecord` and inside `compileBrief`.
-2. **Interactive Scope Collision Lab**: Demonstrates Option A vs Option B behavior on the *same* customer task using safe, pre-defined React workflow primitives (`form`, `calendar`, `catalogue`, `checkout`, `booking_confirmation`, `dashboard`, `role_interaction`, `approval_workflow`) with workflow steps, required components, data needs, integrations, responsibilities, and complexity trade-offs.
-3. **Definition-of-Done (Given–When–Then) Compiler**: Generates proposed observable acceptance conditions linked 1:1 to requirement IDs, flags untestable items blocked by open decisions, marks dependent conditions `REQUIRES REVIEW` on edits, and compiles approved criteria into the final brief.
-4. **Live Adversarial Break Me Reliability Suite**: Executes 11 real attack and regression tests live against the verification pipeline (including semantic mismatch, numeric inflation, actor flips, conflicting replies, stale edits, hypothetical leaks, and cyclic graphs).
+1. **Conservative Claim-to-Evidence Validator & Compiler Invariant Enforcement**: Prevents verbatim quotes from certifying mismatched claims (e.g., `"Build an AI chatbot"` on quote `"Build a contact form"`) and prevents user edits from retaining stale original quotes as confirmed.
+2. **Interactive Scope Collision Lab**: Animated branching SVG paired with safe, pre-defined React workflow primitives (`form`, `calendar`, `catalogue`, `checkout`, `booking_confirmation`, `dashboard`, `role_interaction`, `approval_workflow`) comparing workflows, components, integrations, responsibilities, acceptance criteria, and complexity.
+3. **Definition-of-Done (Given–When–Then) Compiler**: Generates requirement-linked acceptance criteria, flags untestable items blocked by open decisions, marks modified requirements `REQUIRES REVIEW`, and includes approved criteria in exported briefs.
+4. **Assumption Auction, Silent Assumption Detector & Scope Time Machine Lite**: Client attention budgeting, unstated risk isolation, and bounded read-only version history—all executed deterministically without additional LLM calls.
+5. **Command Palette (`Ctrl/Cmd + K`) & Focus Mode**: Instant keyboard navigation, global workspace search, panel visibility toggles, and distraction-free brief review.
 
 ## 7. Architecture Diagram
 
 ```mermaid
 flowchart TD
-    U["Client Request + Follow-up Replies"] --> R["Local Vagueness Radar + Optional PII Masking (< 5ms)"]
+    U["Client Request + Follow-up Replies"] --> R["Local Vagueness Radar + Optional PII Masking"]
     R -->|Online Mode| API["POST /api/extract (Serverless Proxy + Gemini Structured JSON)"]
     R -->|Offline / Timeout / Cancel / Fallback| FB["Deterministic Offline Extractor"]
     API -->|Schema Validated| G["Evidence Gates 1-4 + Semantic/Numeric/Actor Guard"]
     FB --> G
-    G -->|Blocked / Mismatched| Q["Gate Receipt Quarantine"]
+    G -->|Blocked / Mismatched| Q["Gate Receipt Quarantine & Reliability Lab"]
     G -->|Accepted Records| DAG["Adaptive Decision DAG Builder & Cycle Validator"]
     G -->|Accepted Records| DOD["Given-When-Then DoD Compiler"]
+    G --> ASSUMP["Silent Assumption Detector"]
     U --> SIM["Scope Collision Lab (Safe Predefined Primitives)"]
-    DAG --> RANK["Greedy Marginal-Coverage Question Ranker (P0/P1/P2)"]
-    RANK --> BRIEF["Invariant-Enforced Brief & Checklist Compiler"]
+    DAG --> RANK["Greedy Marginal-Coverage Ranker (P0/P1/P2)"]
+    RANK --> AUCTION["Assumption Auction (Clarification Budget)"]
+    AUCTION --> BRIEF["Invariant-Enforced Brief & Checklist Compiler"]
     DOD --> BRIEF
-    G --> READ["6-Axis Heuristic Readiness Meter"]
+    G --> READ["6-Axis Heuristic Readiness & Time Machine Lite"]
     RANK --> READ
 ```
 
 ## 8. End-to-End Workflow
 
-1. **Paste & Scan**: Paste client text on Screen 0 (Vagueness Radar highlights fuzzy terms locally as you type).
-2. **Analyze**: Click **Mark it up** (up to 1 structured `/api/extract` call within a 12s AbortController budget, auto-falling back cleanly) or **Local-only analysis**.
-3. **Verify Evidence**: Inspect confirmed, unclear, missing, and excluded records alongside verbatim spans and Margin Notes. Edit or hold dubious items.
-4. **Simulate Collisions**: Open **Scope Lab (`2`)** to compare interactive A vs B workflows for ambiguous phrases and queue a proposal without mutating confirmed scope.
-5. **Compress & Patch Clarifications**: Open **Questions (`3`)**, copy the prioritized WhatsApp/Email/Markdown questions, record explicit answers or paste a client reply into the Delta-Patcher, and approve valid updates (`src_reply_N`).
-6. **Review DoD & Export**: Open **Brief (`4`)**, review/approve Given–When–Then acceptance conditions, update implementation checklist checkboxes, edit brief text if needed, and copy/download `.md` / `.txt` or Print/PDF.
+1. **Paste & Scan**: Paste client text on the Landing Screen; local Vagueness Radar underlines ambiguous phrases live.
+2. **Analyse**: Click **Analyse request** (at most 1 `/api/extract` call inside a 12s AbortController budget, falling back automatically) or **Local-only analysis**.
+3. **Review Evidence & Assumptions**: Inspect structured requirement rows alongside verbatim highlights, verify or hold claims, and review/dismiss or queue **Silent Assumptions**.
+4. **Simulate Collisions**: Open **Scope Lab (`3`)** to test competing Option A vs Option B interactive previews before scoping.
+5. **Budget & Compress Clarifications**: Open **Clarifications (`4`)**, pick a budget in the **Assumption Auction**, copy the selected batch or record answers in the DAG / **Delta-Patcher** (`src_reply_N`).
+6. **Approve Acceptance & Export**: Review Given–When–Then conditions in **Acceptance (`5`)**, inspect timeline snapshots in **Overview (`1`)**, polish and copy/export in **Final Brief (`6`)**.
 
 ## 9. Technology Stack
 
 - **Frontend**: React 18, TypeScript (strict mode), Vite 6, Tailwind CSS, `lucide-react`
-- **Validation**: `zod` (runtime API, LLM schema, and `localStorage` snapshot validation)
-- **Backend Proxy**: Single Vercel Serverless Web Function (`api/extract.ts`) calling Google Gemini `v1beta` `generateContent` JSON schema endpoint
-- **Testing & QA**: Vitest (`tests/engine.test.ts`), custom 52-case benchmark runner (`scripts/run-benchmark.ts`), hostile QA suite (`scripts/phase3-qa.ts`)
+- **Validation**: `zod` (API input, structured LLM schema, `localStorage` snapshot validation)
+- **Backend Proxy**: Single Vercel Serverless Web Function (`api/extract.ts`) targeting Google Gemini `v1beta` `generateContent` JSON schema endpoint
+- **Testing & QA**: Vitest (`tests/engine.test.ts`), 52-case benchmark (`scripts/run-benchmark.ts`), hostile/security QA (`scripts/phase3-qa.ts`)
 
 ## 10. Evidence Verification Explained
 
-1. **Gate 0 & 1A (Structural & Hypothetical Firewall)**: Rejects malformed schemas, duplicate IDs, prompt-injection patterns in statements/quotes/enclosing clauses, and any object tagged `hypothetical: true`.
-2. **Gate 1B (Exact Substring & Offset Recomputation)**: Verifies `source_quote` verbatim against the un-normalized source string via `indexOf`; quarantines missing substrings and ambiguous repeated substrings (`occurrences.length > 1`).
-3. **Gate 2 (Conservative Semantic Guard)**: Checks domain feature/entity consistency, action verbs, numeric quantities, actor/responsibility binding (`client` vs `builder`), negation polarity, tentative modality, conditional phrasing, unresolved alternatives, relative timing, unsupported specificity, and cross-record contradictions. Model-reported `supports_claim` can only downgrade (`no` -> quarantine, `partial` -> unclear), never override deterministic blocks.
-4. **Gate 3 & 4 (Human Lock & Compiler Invariants)**: Editing any requirement clears `verified`, sets `evidence_valid: false`, resets status to `unclear`, and logs revision history. Manual builder approval sets `Builder-Approved [Awaiting Client]` rather than misrepresenting builder guesses as client evidence.
+1. **Gate 0 & 1A (Structural & Hypothetical Firewall)**: Rejects malformed schemas, duplicate IDs, prompt-injection text in quotes/statements/enclosing clauses, and any object tagged `hypothetical: true`.
+2. **Gate 1B (Exact Substring & Offset Recomputation)**: Matches `source_quote` verbatim against the un-normalized source string via `indexOf`; quarantines missing substrings and ambiguous repeated substrings (`occurrences.length > 1`).
+3. **Gate 2 (Conservative Semantic Guard)**: Checks domain feature/entity consistency, action verbs, numeric quantities, actor/responsibility binding (`client` vs `builder`), negation scope, tentative modality, conditionals, alternatives, relative timing, unsupported specificity, and cross-record contradictions. Model-reported `supports_claim` can only downgrade (`no` -> quarantine, `partial` -> unclear), never override deterministic blocks.
+4. **Gate 3 & 4 (Human Lock & Compiler Invariants)**: Editing any requirement clears `verified`, marks `evidence_valid: false`, resets status to `unclear`, and appends revision history. Builder approval marks `Builder-Approved [Awaiting Client]` rather than masquerading as client evidence.
 
 ## 11. Dependency Graph & Greedy Marginal-Coverage Ranking
 
-- Decisions form a validated Directed Acyclic Graph (`validateDecisionGraph` rejects cycles, duplicate IDs, dangling parents, and non-positive weights using 3-color DFS on plain TypeScript adjacency lists).
-- Domain pruning suppresses irrelevant payment/authentication nodes on unrelated static brochure requests.
-- Unsuppressed candidate questions are ranked via **Greedy Marginal-Coverage Selection**:
+- Decisions form a validated DAG (`validateDecisionGraph` rejects cycles, duplicate IDs, dangling parents, and non-positive weights via 3-color DFS on plain TypeScript adjacency lists).
+- Domain pruning suppresses payment/authentication nodes on unrelated static projects.
+- Unsuppressed questions are selected iteratively via **Greedy Marginal-Coverage Selection**:
   `marginalScore(q) = SUM(remainingImportance[d] * relevance[q, d]) / effort[q]`
-- After picking each question, remaining uncertainty on touched decisions is discounted (`remaining *= max(0.05, 1 - 0.85 * rel)`), prioritizing questions that cover remaining unresolved scope while **never** marking a decision resolved merely by asking about it.
-- **P0 criticality** reflects decision impact (`importance >= 5` or unlocking blocked child decisions), not list index.
+- Covered decision uncertainty is discounted after each selection (`remaining *= max(0.05, 1 - 0.85 * rel)`), while decision resolution remains strictly separate and explicit.
 
 ## 12. Local Setup & Environment Variables
 
@@ -104,22 +118,17 @@ npm install
 cp .env.example .env.local
 ```
 
-Configure server-only environment variables in `.env.local` (for local Vite dev proxy) or Vercel Project Settings:
+Configure server-only environment variables in `.env.local` (loaded strictly server-side in `vite.config.ts`) or Vercel Project Settings:
 
 | Variable | Required | Purpose | Client-Exposed? |
 | :--- | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Optional | Google Gemini API key for `/api/extract` | **Never** (server-only) |
 | `GEMINI_MODEL` | Optional | Defaults to `gemini-2.5-flash` (`models/` prefix normalized) | **Never** (server-only) |
 
-Start local development:
+Commands:
 
 ```bash
 npm run dev
-```
-
-Run checks:
-
-```bash
 npm run typecheck
 npm test
 npm run benchmark
@@ -129,51 +138,55 @@ node --experimental-strip-types scripts/phase3-qa.ts
 
 ## 13. Offline Mode
 
-BriefReady works **without `GEMINI_API_KEY`**. Either leave `GEMINI_API_KEY` unset (which returns `{ fallback: true, reason: "no_api_key" }` safely to switch to the deterministic extractor) or click **Local-only analysis** on Screen 0, which performs 100% local extraction, gating, Scope Collision simulation, DAG ranking, DoD compilation, and export with zero network requests.
+BriefReady runs **without `GEMINI_API_KEY`**. Leaving `GEMINI_API_KEY` unset safely returns `{ fallback: true, reason: "no_api_key" }` to trigger the deterministic extractor, or clicking **Local-only analysis** runs 100% locally in the browser with zero network calls.
 
 ## 14. GitHub-to-Vercel Deployment
 
-See [DEPLOYMENT.md](file:///c:/Users/prajw/OneDrive/Desktop/Codeastra/DEPLOYMENT.md) for step-by-step Linux Vercel settings (`vite` preset, `npm run build`, `dist` output, server-only `GEMINI_API_KEY` / `GEMINI_MODEL`).
+See [DEPLOYMENT.md](DEPLOYMENT.md) and [vercel.json](vercel.json) for Linux Vercel deployment settings (`vite` framework preset, `npm run build`, `dist` output directory, and server-only `GEMINI_API_KEY` / `GEMINI_MODEL`).
 
 ## 15. Actual Testing & Benchmark Results
 
-See [TEST_REPORT.md](file:///c:/Users/prajw/OneDrive/Desktop/Codeastra/TEST_REPORT.md) for measured results from the latest verified run:
+See [TEST_REPORT.md](TEST_REPORT.md) for verified post-edit metrics. Summary of the latest verified suite:
 - TypeScript (`tsc --noEmit`): **0 errors**
-- Unit & Regression Tests (`vitest run`): **53/53 passed**
+- Unit & Regression Suite (`vitest run`): **57/57 passed**
 - Deterministic Benchmark (`scripts/run-benchmark.ts`): **52/52 passed (100.0%)**
-- Break Me Live Reliability Suite: **11/11 passed**
-- Hostile & Security QA (`scripts/phase3-qa.ts`): **10/10 hostile inputs**, **6/6 failure injections**, **0 security/localhost leaks** in built bundle
-- Production bundle (`vite build`): `dist/index.html` (`0.83 kB`), main JS (`421.37 kB` / `117.79 kB` gzip) + lazy chunks (`GateReceiptDrawer` `3.49 kB`, `BreakMePanel` `5.56 kB`), CSS (`22.44 kB` / `5.84 kB` gzip).
+- Break Me Live Pipeline Matrix: **11/11 passed**
+- Hostile & Security QA (`scripts/phase3-qa.ts`): **10/10 hostile inputs**, **6/6 API failure injections**, **0 security/localhost leaks**
 
 ## 16. Security & Privacy Considerations
 
-- `GEMINI_API_KEY` and `GEMINI_MODEL` reside strictly in server-side Node env (`api/extract.ts`, `vite.config.ts` `loadEnv` middleware only) and are never bundled into `dist/`.
-- Client inputs are capped at 8,000 characters and wrapped inside `<client_request>` XML delimiters; no `dangerouslySetInnerHTML` or `eval` is used anywhere.
-- Optional PII masking redacts emails, phone numbers, and monetary amounts before calling `/api/extract` and restores them locally.
-- Request bodies are never logged and raw upstream errors are never echoed.
-- **Limitations Disclosure**: BriefReady does **not** claim zero-data-retention (when online mode is used, masked/unmasked prompt text is processed under Google's Gemini API terms), nor does it guarantee legal contract enforceability or full natural-language semantic entailment.
+- `GEMINI_API_KEY` and `GEMINI_MODEL` remain strictly in server-side Node env (`api/extract.ts`, `vite.config.ts`) and never appear in client JavaScript.
+- Client inputs are capped at 8,000 characters and wrapped inside `<client_request>` XML delimiters; no `dangerouslySetInnerHTML` or `eval` is used.
+- Optional PII masking redacts emails, phones, and currency amounts before `/api/extract` and restores them locally.
+- BriefReady does **not** claim zero-data-retention when Gemini API is enabled, nor does it guarantee legal contract validity or full natural-language semantic entailment.
 
 ## 17. Known Limitations
 
-- Conservative deterministic claim-to-evidence validation relies on curated domain concepts, quantities, actors, actions, negation, and modality patterns; subtle paraphrased contradictions outside those rules are flagged as uncertain or require human review rather than claiming general NLI entailment.
-- In-memory rate limiting in `api/extract.ts` (30 requests/min/IP, bounded to 1,000 buckets) protects warm serverless containers per instance but is not shared across distributed Vercel instances.
-- Heuristic readiness weights (6 axes) aid prioritization and are not a substitute for engineering estimation.
+- Conservative deterministic claim validation relies on curated domain concepts, quantities, actors, actions, negation, and modality patterns; subtle paraphrased contradictions beyond those rules require human confirmation rather than claiming general NLI entailment.
+- In-memory rate limiting in `api/extract.ts` (30 requests/min/IP, bounded to 1,000 buckets) protects single warm serverless containers and is not shared across distributed Vercel instances.
+- Heuristic readiness weights aid triage and do not replace engineering estimation.
 
-## 18. Round 1 → Round 2 Implementation Changes
+## 18. Round 1 → Round 2 + Intelligence Studio Summary
 
-- Translated the Round 1 proposal concepts into a live interactive React + TypeScript + Serverless application with deterministic fallback.
-- Closed reproduced prototype gaps (Defect 1 semantic mismatch on valid quotes; Defect 2 edit invalidation + compiler invariant enforcement).
-- Added canonical multi-source messages (`src_orig` vs `src_reply_N`), greedy marginal-coverage ranker, interactive Scope Collision Lab primitives, Given–When–Then DoD Compiler, and 11-attack Break Me suite.
+- Built the interactive React + TypeScript + Serverless application preserving all three Round 1 flagship innovations.
+- Fixed reproduced evidence compiler defects (semantic mismatch blocking on valid quotes; edit invalidation + compiler invariant reinforcement) and reply-offset isolation.
+- Evolved the workspace into a three-region **Intelligence Studio** with Obsidian Dark & Warm Paper Light themes, `Ctrl/Cmd + K` Command Palette, **Assumption Auction**, **Silent Assumption Detector**, **Scope Time Machine Lite**, **Interactive Scope Collision Lab**, and **Given–When–Then DoD Compiler**.
 
 ## 19. Planned Round 3 Roadmap (Not Implemented Yet)
 
-1. **Rework Blast Radius**: Graph-based change-impact traversal showing exact downstream deliverables, decisions, and acceptance conditions affected when a requirement shifts, with explainable dependency paths.
-2. **Proof-Carrying Brief**: Portable evidence manifest pairing complete requirement provenance, canonical brief snapshots, and SHA-256 integrity verification (explicitly distinct from legal approval or semantic proof).
-3. **Counterfactual Question Optimiser**: Branch-aware lookahead planning estimating how possible client answers change downstream uncertainty and prune or activate follow-up questions dynamically.
+1. **Rework Blast Radius**: Graph-based change-impact traversal across deliverables, decisions, and acceptance conditions with explainable impact paths (without invented financial estimates).
+2. **Proof-Carrying Brief**: Portable evidence manifest pairing complete requirement provenance, canonical brief snapshots, and SHA-256 integrity verification (distinct from legal client sign-off).
+3. **Counterfactual Question Optimiser**: Branch-aware lookahead planning evaluating how candidate answers alter downstream uncertainty and dynamically prune or activate follow-ups.
 
-## 20. Participant, AI Disclosure & Attributions
+## 20. Additional Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System boundaries & deterministic verification pipeline
+- [TEST_REPORT.md](TEST_REPORT.md) — Measured test, benchmark, security, bundle, and browser QA results
+- [DEPLOYMENT.md](DEPLOYMENT.md) — Linux Vercel configuration and clean-install checklist
+- [ROUND2_SUBMISSION.md](ROUND2_SUBMISSION.md) — Judge walkthrough and Round 2 summary
+
+## 21. Participant, AI Disclosure & Attributions
 
 - **Participant**: Team **PC@27** (Solo Builder) — CodeAstra India 2026
-- **AI-Assisted Development Disclosure**: Developed with coding and architecture assistance from Google Antigravity and Google Gemini (`v1beta` structured extraction API used at runtime when `GEMINI_API_KEY` is configured).
+- **AI-Assisted Development Disclosure**: Developed with engineering and design assistance from Google Antigravity and Google Gemini (`v1beta` structured extraction API used optionally at runtime).
 - **Open-Source Stack**: React, Vite, TypeScript, Tailwind CSS, Zod, Vitest, Lucide Icons (`lucide-react`).
-- **Public Deployment Link**: Pending Vercel deployment from repository (not claimed live until deployed and verified).
