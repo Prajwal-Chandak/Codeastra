@@ -123,7 +123,7 @@ Configure server-only environment variables in `.env.local` (loaded strictly ser
 | Variable | Required | Purpose | Client-Exposed? |
 | :--- | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Optional | Google Gemini API key for `/api/extract` | **Never** (server-only) |
-| `GEMINI_MODEL` | Optional | Defaults to `gemini-2.5-flash` (`models/` prefix normalized) | **Never** (server-only) |
+| `GEMINI_MODEL` | Optional | Defaults to `gemini-3.5-flash-lite` (`models/` prefix normalized) | **Never** (server-only) |
 
 Commands:
 

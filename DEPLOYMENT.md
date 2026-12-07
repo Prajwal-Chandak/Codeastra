@@ -15,7 +15,7 @@ BriefReady uses Vite for the static frontend and a single Vercel Serverless Func
 Configure these in **Vercel Dashboard -> Project Settings -> Environment Variables**:
 
 - `GEMINI_API_KEY` *(optional)*: Your Google Gemini API key. If omitted, `/api/extract` safely returns `{ fallback: true, reason: "no_api_key" }` and the app completes analysis via the offline deterministic engine.
-- `GEMINI_MODEL` *(optional)*: Defaults to `gemini-2.5-flash`. Compatible fast `v1beta` models include `gemini-2.5-flash-lite`, `gemini-flash-latest`, `gemini-3.8-flash`, or `gemini-4-argon` (leading `models/` prefix is normalized automatically).
+- `GEMINI_MODEL` *(optional)*: Defaults to `gemini-3.5-flash-lite`. Other compatible active `v1beta` models include `gemini-3.5-flash`, `gemini-3.8-flash`, or `gemini-4-argon` (leading `models/` prefix is normalized automatically).
 
 > Never prefix these variables with `VITE_`. Doing so would expose them in client JavaScript.
 

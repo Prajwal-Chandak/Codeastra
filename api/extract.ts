@@ -228,9 +228,11 @@ async function callGemini(
   if (!res.ok) return { ok: false };
 
   const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
   };
-  const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
+  const parts = json.candidates?.[0]?.content?.parts ?? [];
+  const rawText =
+    parts.find((p) => !p.thought && typeof p.text === "string")?.text ?? parts[0]?.text;
   if (!rawText) return { ok: false };
   return { ok: true, rawText };
 }
@@ -257,7 +259,7 @@ export async function handleExtract(
   }
 
   const apiKey = env.GEMINI_API_KEY?.trim();
-  const model = (env.GEMINI_MODEL?.trim() || "gemini-2.5-flash").replace(/^models\//, "");
+  const model = (env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite").replace(/^models\//, "");
   if (!apiKey) {
     return { status: 200, payload: { fallback: true, reason: "no_api_key" } };
   }
