@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { handleExtract } from "./api/extract.ts";
+import { handleExtract } from "./src/server/extract.ts";
 
 /**
  * Server-only dev middleware proxy for /api/extract.

@@ -1,13 +1,13 @@
 # Deployment Guide (GitHub to Vercel — Linux)
 
-BriefReady uses Vite for the static frontend and a single Vercel Serverless Function (`api/extract.ts`). No continuous Express server or database is required.
+BriefReady uses Vite for the static frontend and a single Vercel Serverless Function (`api/extract.js`, bundled from `src/server/extract.ts`). No continuous Express server or database is required.
 
 ## 1. Vercel Project Configuration
 
 - **Framework Preset**: `Vite` (also pinned in `vercel.json`)
-- **Build Command**: `npm run build` (`tsc -b && vite build`)
+- **Build Command**: `npm run build` (`npm run build:api && tsc -b && vite build`)
 - **Output Directory**: `dist`
-- **Node.js Runtime**: Node 20+ (Web `Request`/`Response` handler `export async function POST(request: Request)` in `api/extract.ts`)
+- **Node.js Runtime**: Node 20+ (Web `Request`/`Response` handler `export async function POST(request: Request)` compiled to standalone ESM in `api/extract.js`)
 - **Client API Path**: Uses relative `fetch("/api/extract")` — zero `localhost` references in production bundle.
 
 ## 2. Environment Variables (Server-Only)
@@ -31,4 +31,4 @@ npm run build
 
 ## 4. Rate-Limiting Note for Production
 
-`api/extract.ts` implements bounded in-memory per-IP rate limiting (30 requests per 60s window, capped at 1,000 IP buckets) and a 32 KB payload cap. On serverless Linux platforms, memory is scoped per warm container instance and does not synchronize across concurrent containers.
+`src/server/extract.ts` (compiled to `api/extract.js`) implements bounded in-memory per-IP rate limiting (30 requests per 60s window, capped at 1,000 IP buckets) and a 32 KB payload cap. On serverless Linux platforms, memory is scoped per warm container instance and does not synchronize across concurrent containers.

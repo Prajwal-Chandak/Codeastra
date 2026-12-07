@@ -1,4 +1,4 @@
-import { ExtractApiInputSchema, LlmExtractionSchema } from "../src/engine/schema.ts";
+import { ExtractApiInputSchema, LlmExtractionSchema } from "../engine/schema.ts";
 
 interface RateBucket {
   count: number;

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { handleExtract } from "../api/extract.ts";
+import { handleExtract } from "../src/server/extract.ts";
 import { buildDefaultProjectGraph } from "../src/engine/graph.ts";
 import { maskPiiBeforeSend } from "../src/engine/pii.ts";
 import { runAnalysisPipeline } from "../src/engine/pipeline.ts";

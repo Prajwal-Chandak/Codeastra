@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { handleExtract } from "../api/extract";
+import { handleExtract } from "../src/server/extract";
 import { compileBrief } from "../src/engine/compile";
 import { buildQuestionFromAssumption, detectSilentAssumptions } from "../src/engine/assumptions";
 import { runAssumptionAuction } from "../src/engine/auction";
@@ -1146,5 +1146,57 @@ describe("BriefReady Intelligence Studio — Assumption Auction, Silent Detector
     // Irrelevant store assumptions like inventory/delivery must not fire on simple 4-page contact site
     expect(assumptions.some((a) => a.id === "assump_inventory")).toBe(false);
     expect(assumptions.some((a) => a.id === "assump_delivery")).toBe(false);
+  });
+
+  it("57. Compiled Vercel serverless bundle api/extract.js runs standalone ESM POST handler with Zod validation", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { pathToFileURL } = await import("node:url");
+    const bundlePath = path.resolve(process.cwd(), "api/extract.js");
+    expect(fs.existsSync(bundlePath)).toBe(true);
+
+    const bundleSource = fs.readFileSync(bundlePath, "utf8");
+    expect(bundleSource).not.toMatch(/\.ts['"]/);
+
+    const mod = (await import(/* @vite-ignore */ pathToFileURL(bundlePath).href)) as {
+      POST: (request: Request) => Promise<Response>;
+    };
+    expect(typeof mod.POST).toBe("function");
+
+    const invalidRes = await mod.POST(
+      new Request("https://briefready.example/api/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.10" },
+        body: JSON.stringify({ text: "" }),
+      })
+    );
+    expect(invalidRes.status).toBe(400);
+    expect(await invalidRes.json()).toEqual({ fallback: true, reason: "invalid_input" });
+
+    const malformedRes = await mod.POST(
+      new Request("https://briefready.example/api/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.11" },
+        body: "{bad-json",
+      })
+    );
+    expect(malformedRes.status).toBe(400);
+    expect(await malformedRes.json()).toEqual({ fallback: true, reason: "malformed_json" });
+
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const noKeyRes = await mod.POST(
+        new Request("https://briefready.example/api/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.12" },
+          body: JSON.stringify({ text: "Build a 3-page clinic site with contact form." }),
+        })
+      );
+      expect(noKeyRes.status).toBe(200);
+      expect(await noKeyRes.json()).toEqual({ fallback: true, reason: "no_api_key" });
+    } finally {
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    }
   });
 });

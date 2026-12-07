@@ -93,7 +93,7 @@ flowchart TD
 
 - **Frontend**: React 18, TypeScript (strict mode), Vite 6, Tailwind CSS, `lucide-react`
 - **Validation**: `zod` (API input, structured LLM schema, `localStorage` snapshot validation)
-- **Backend Proxy**: Single Vercel Serverless Web Function (`api/extract.ts`) targeting Google Gemini `v1beta` `generateContent` JSON schema endpoint
+- **Backend Proxy**: Single Vercel Serverless Web Function (`api/extract.js`, bundled from `src/server/extract.ts`) targeting Google Gemini `v1beta` `generateContent` JSON schema endpoint
 - **Testing & QA**: Vitest (`tests/engine.test.ts`), 52-case benchmark (`scripts/run-benchmark.ts`), hostile/security QA (`scripts/phase3-qa.ts`)
 
 ## 10. Evidence Verification Explained
@@ -148,14 +148,14 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) and [vercel.json](vercel.json) for Linux Verc
 
 See [TEST_REPORT.md](TEST_REPORT.md) for verified post-edit metrics. Summary of the latest verified suite:
 - TypeScript (`tsc --noEmit`): **0 errors**
-- Unit & Regression Suite (`vitest run`): **57/57 passed**
+- Unit & Regression Suite (`vitest run`): **58/58 passed**
 - Deterministic Benchmark (`scripts/run-benchmark.ts`): **52/52 passed (100.0%)**
 - Break Me Live Pipeline Matrix: **11/11 passed**
 - Hostile & Security QA (`scripts/phase3-qa.ts`): **10/10 hostile inputs**, **6/6 API failure injections**, **0 security/localhost leaks**
 
 ## 16. Security & Privacy Considerations
 
-- `GEMINI_API_KEY` and `GEMINI_MODEL` remain strictly in server-side Node env (`api/extract.ts`, `vite.config.ts`) and never appear in client JavaScript.
+- `GEMINI_API_KEY` and `GEMINI_MODEL` remain strictly in server-side Node env (`src/server/extract.ts` -> `api/extract.js`, `vite.config.ts`) and never appear in client JavaScript.
 - Client inputs are capped at 8,000 characters and wrapped inside `<client_request>` XML delimiters; no `dangerouslySetInnerHTML` or `eval` is used.
 - Optional PII masking redacts emails, phones, and currency amounts before `/api/extract` and restores them locally.
 - BriefReady does **not** claim zero-data-retention when Gemini API is enabled, nor does it guarantee legal contract validity or full natural-language semantic entailment.
@@ -163,7 +163,7 @@ See [TEST_REPORT.md](TEST_REPORT.md) for verified post-edit metrics. Summary of 
 ## 17. Known Limitations
 
 - Conservative deterministic claim validation relies on curated domain concepts, quantities, actors, actions, negation, and modality patterns; subtle paraphrased contradictions beyond those rules require human confirmation rather than claiming general NLI entailment.
-- In-memory rate limiting in `api/extract.ts` (30 requests/min/IP, bounded to 1,000 buckets) protects single warm serverless containers and is not shared across distributed Vercel instances.
+- In-memory rate limiting in `src/server/extract.ts` / `api/extract.js` (30 requests/min/IP, bounded to 1,000 buckets) protects single warm serverless containers and is not shared across distributed Vercel instances.
 - Heuristic readiness weights aid triage and do not replace engineering estimation.
 
 ## 18. Round 1 → Round 2 + Intelligence Studio Summary
