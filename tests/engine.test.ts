@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { handleExtract } from "../api/extract";
 import { compileBrief } from "../src/engine/compile";
 import { extractFallback } from "../src/engine/fallback";
+import { compileAcceptanceConditions } from "../src/engine/dod";
 import {
   addManualRecord,
   confirmRecord,
   editRecord,
+  ensureUniqueRecordIds,
   holdRecord,
   reanalyzePreservingEdits,
   runGates,
@@ -13,9 +15,10 @@ import {
 import {
   buildDecisionGraph,
   buildDefaultProjectGraph,
+  findAffectedDecisionIds,
   validateDecisionGraph,
 } from "../src/engine/graph";
-import { BREAK_ME_PRESETS, SIMULATED_HALLUCINATION_RECORD } from "../src/engine/breakme";
+import { BREAK_ME_PRESETS, evaluateBreakMeReliabilitySuite, SIMULATED_HALLUCINATION_RECORD } from "../src/engine/breakme";
 import { maskPiiBeforeSend, restorePiiTokens } from "../src/engine/pii";
 import { applyApprovedPatches, applyClientReplyPatch, proposeClientReplyPatches } from "../src/engine/patch";
 import { runAnalysisPipeline } from "../src/engine/pipeline";
@@ -453,9 +456,12 @@ describe("BriefReady Engine — Evidence Gates (Gates 1-4)", () => {
     expect(manual.provenance).toBe("builder_proposed");
     expect(manual.tags).toContain("Builder-Proposed [Unconfirmed]");
 
-    const confirmed = confirmRecord({ ...manual, status: "unclear" });
-    expect(confirmed.status).toBe("confirmed");
-    const held = holdRecord(confirmed);
+    const builderApproved = confirmRecord({ ...manual, status: "unclear" });
+    expect(builderApproved.approval_state).toBe("builder_approved");
+    expect(builderApproved.status).toBe("unclear");
+    expect(builderApproved.verified).toBe(false);
+    expect(builderApproved.tags).toContain("Builder-Approved [Awaiting Client]");
+    const held = holdRecord(builderApproved);
     expect(held.status).toBe("unclear");
     expect(held.verified).toBe(false);
   });
@@ -625,12 +631,15 @@ describe("BriefReady Engine — Simulator, Ranker DAG & Readiness", () => {
         targetCategory: "features" as const,
         tier: "P0" as const,
         score: 5,
+        rawScore: 5,
         effort: 1,
         suppressed: false,
         suppressedBy: [],
         dedupedFrom: [],
         contributions: [],
         whyThisRank: "5",
+        targetsCriticalUnresolved: true,
+        unlocksCount: 0,
       },
     ];
     const blocked = computeReadiness(allConfirmedRecords, openP0);
@@ -814,15 +823,9 @@ describe("BriefReady Engine — Delta-Patcher, Compiler, Samples & API Proxy", (
   });
 
   it("45. Break Me presets & simulated AI hallucination are caught by Evidence Gates", () => {
-    expect(BREAK_ME_PRESETS).toHaveLength(5);
-    for (const preset of BREAK_ME_PRESETS) {
-      const out = runAnalysisPipeline(preset.text, preset.injectedLlm);
-      const hasBlockedOrUnclear =
-        out.gate.quarantined.length > 0 ||
-        out.gate.contradictions.length > 0 ||
-        out.gate.accepted.some((r) => r.status === "unclear");
-      expect(hasBlockedOrUnclear).toBe(true);
-    }
+    expect(BREAK_ME_PRESETS.length).toBeGreaterThanOrEqual(11);
+    const suite = evaluateBreakMeReliabilitySuite();
+    expect(suite.every((s) => s.passed)).toBe(true);
 
     const withFake = runGates(
       [{ ...SIMULATED_HALLUCINATION_RECORD, offsets: null, provenance: "client_quote" }],
@@ -830,5 +833,225 @@ describe("BriefReady Engine — Delta-Patcher, Compiler, Samples & API Proxy", (
     );
     expect(withFake.quarantined).toHaveLength(1);
     expect(withFake.quarantined[0].reason).toBe("quote not found in original");
+  });
+
+  it("46. API /api/extract normalizes 'models/' prefix and disables thinkingBudget on 2.5-flash", async () => {
+    let requestedUrl = "";
+    let requestedBody = "";
+    const mockFetch: typeof fetch = async (input, init) => {
+      requestedUrl = String(input);
+      requestedBody = String(init?.body ?? "");
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      records: [
+                        {
+                          id: "r1",
+                          category: "features",
+                          statement: "Clinic booking website",
+                          status: "confirmed",
+                          polarity: "required",
+                          source_quote: "clinic booking website",
+                          dependencies: [],
+                          supports_claim: "yes",
+                        },
+                      ],
+                      ambiguity_candidates: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const res = await handleExtract(
+      { text: "Build a clean clinic booking website" },
+      { GEMINI_API_KEY: "dummy-key", GEMINI_MODEL: "models/gemini-2.5-flash" },
+      { clientIp: "test-model-prefix-ip", fetchImpl: mockFetch }
+    );
+
+    expect(requestedUrl).toContain("/v1beta/models/gemini-2.5-flash:generateContent");
+    expect(requestedUrl).not.toContain("models/models/");
+    expect(requestedBody).toContain('"thinkingBudget":0');
+    expect(res.payload.fallback).toBe(false);
+  });
+});
+
+describe("BriefReady Phases 2-7 — Semantic Validation, Edit Invalidation, Adaptive Engine & DoD", () => {
+  it("47. DEFECT 1 REGRESSION: blocks 'Build an AI chatbot.' claimed on quote 'Build a contact form.' despite supports_claim='yes'", () => {
+    const original = "Build a contact form.";
+    const res = runGates(
+      [
+        {
+          id: "defect1_bot",
+          category: "features",
+          statement: "Build an AI chatbot.",
+          status: "confirmed",
+          polarity: "required",
+          source_quote: "Build a contact form.",
+          offsets: null,
+          dependencies: [],
+          provenance: "client_quote",
+          supports_claim: "yes",
+        },
+      ],
+      original
+    );
+    expect(res.accepted).toHaveLength(0);
+    expect(res.quarantined).toHaveLength(1);
+    expect(res.quarantined[0].reason).toContain("semantic mismatch");
+  });
+
+  it("48. DEFECT 1 REGRESSION: blocks numeric inflation ('5 pages' on quote 'one page') and action mismatch", () => {
+    const numRes = runGates(
+      [
+        {
+          id: "num_1",
+          category: "scope_pages",
+          statement: "Deliver 5 pages",
+          status: "confirmed",
+          polarity: "required",
+          source_quote: "one page",
+          offsets: null,
+          dependencies: [],
+          provenance: "client_quote",
+          supports_claim: "yes",
+        },
+      ],
+      "Build a one page site."
+    );
+    expect(numRes.quarantined).toHaveLength(1);
+    expect(numRes.quarantined[0].reason).toContain("numeric mismatch");
+
+    const actRes = runGates(
+      [
+        {
+          id: "act_1",
+          category: "features",
+          statement: "Create, edit and delete customer billing records",
+          status: "confirmed",
+          polarity: "required",
+          source_quote: "read-only order summary",
+          offsets: null,
+          dependencies: [],
+          provenance: "client_quote",
+          supports_claim: "yes",
+        },
+      ],
+      "Show a read-only order summary."
+    );
+    expect(actRes.quarantined).toHaveLength(1);
+  });
+
+  it("49. DEFECT 2 REGRESSION: editing a confirmed requirement invalidates quote & resets confirmed status; compiler enforces invariant", () => {
+    const original = "Build a contact form.";
+    const gate = runGates(
+      [
+        {
+          id: "cf1",
+          category: "features",
+          statement: "Contact form",
+          status: "confirmed",
+          polarity: "required",
+          source_quote: "contact form",
+          offsets: null,
+          dependencies: [],
+          provenance: "client_quote",
+          supports_claim: "yes",
+        },
+      ],
+      original
+    );
+    expect(gate.accepted[0].status).toBe("confirmed");
+
+    const edited = editRecord(gate.accepted[0], { statement: "Build a payment gateway." });
+    expect(edited.status).toBe("unclear");
+    expect(edited.verified).toBe(false);
+    expect(edited.evidence_valid).toBe(false);
+    expect(edited.stale_evidence).toBe(true);
+    expect(edited.edit_history?.length).toBeGreaterThanOrEqual(2);
+
+    // Even if UI state forcibly mutates status back to 'confirmed', compileBrief MUST reject it!
+    const forciblyCorrupted = { ...edited, status: "confirmed" as const };
+    const compiled = compileBrief(original, [forciblyCorrupted], []);
+    expect(compiled.confirmedCount).toBe(0);
+    expect(compiled.rejectedFromConfirmedCount).toBe(1);
+    expect(compiled.briefText).not.toContain('**Build a payment gateway.** _(Quote: "contact form")_');
+    expect(compiled.briefText).toContain("Original quote invalidated after edit");
+  });
+
+  it("50. Delta-Patcher keeps reply offsets strictly on reply_source_id, preventing unrelated original highlights", () => {
+    const out = runAnalysisPipeline("Build a modern store ASAP.");
+    const patch = applyClientReplyPatch(
+      out.gate.accepted,
+      out.ranker.active,
+      "Make it 5 pages and launch 20 December.",
+      "src_reply_1"
+    );
+    const pagesRec = patch.updatedRecords.find((r) => r.category === "scope_pages");
+    expect(pagesRec?.reply_source_id).toBe("src_reply_1");
+    expect(pagesRec?.reply_quote).toBe("5 pages");
+    // Original quote was missing (null), so offsets on src_orig MUST stay null instead of copying reply offsets!
+    expect(pagesRec?.offsets).toBeNull();
+    expect(pagesRec?.reply_offsets).not.toBeNull();
+  });
+
+  it("51. Greedy marginal-coverage ranker discounts redundant questions and skips irrelevant payment/auth nodes on static site", () => {
+    const staticGraph = buildDefaultProjectGraph([], "Build a 3 pages static brochure site with contact form.");
+    expect(staticGraph.nodes.has("D2_PAYMENTS")).toBe(false);
+    expect(staticGraph.nodes.has("D3_AUTH")).toBe(false);
+
+    const nodes: DecisionNode[] = [
+      { id: "D1", label: "Core", category: "features", importance: 5, parents: [], resolved: false },
+      { id: "D2", label: "Timeline", category: "timeline", importance: 4, parents: [], resolved: false },
+    ];
+    const questions: QuestionTemplate[] = [
+      { id: "Q_FIRST", prompt: "Primary D1?", options: ["A", "B"], relevance: { D1: 1.0 }, effort: 1.0, targetCategory: "features" },
+      { id: "Q_REDUNDANT", prompt: "Second D1?", options: ["A", "B"], relevance: { D1: 0.9 }, effort: 1.0, targetCategory: "features" },
+      { id: "Q_FRESH", prompt: "Launch date?", options: ["A", "B"], relevance: { D2: 1.0 }, effort: 1.0, targetCategory: "timeline" },
+    ];
+    const g = buildDecisionGraph(nodes, questions);
+    const r = rankQuestions(g);
+    // Q_FIRST wins first (5.00), then D1 is discounted -> Q_FRESH (4.00) beats Q_REDUNDANT (~0.68)!
+    expect(r.active.map((q) => q.id)).toEqual(["Q_FIRST", "Q_FRESH", "Q_REDUNDANT"]);
+    expect(r.active[2].score).toBeLessThan(1.0);
+  });
+
+  it("52. DoD Compiler generates Given-When-Then, flags needsReview on edit, and includes approved conditions in Brief", () => {
+    const out = runAnalysisPipeline("Build a restaurant website with online ordering.");
+    const orderingRec = out.gate.accepted.find((r) => /ordering/i.test(r.statement))!;
+    const dodList = compileAcceptanceConditions(out.gate.accepted);
+    const ordDod = dodList.find((d) => d.requirementId === orderingRec.id)!;
+    expect(ordDod.status).toBe("proposed");
+    expect(ordDod.given.toLowerCase()).toContain("selected available items");
+
+    const approvedDodList = dodList.map((d) =>
+      d.id === ordDod.id ? { ...d, status: "approved" as const } : d
+    );
+    const compiledWithDod = compileBrief("Build a restaurant website with online ordering.", out.gate.accepted, out.ranker.active, {
+      acceptanceConditions: approvedDodList,
+      completedChecklistIds: { [orderingRec.id]: true },
+    });
+    expect(compiledWithDod.briefText).toContain("Approved Acceptance Conditions");
+    expect(compiledWithDod.checklistMarkdown).toContain("- [x]");
+
+    // Editing requirement triggers needsReview on dependent DoD and finds affected decisions
+    const edited = editRecord(orderingRec, { statement: "Online ordering with loyalty points" });
+    const afterEditDod = compileAcceptanceConditions([edited], approvedDodList);
+    expect(afterEditDod.find((d) => d.requirementId === edited.id)?.needsReview).toBe(true);
+    expect(findAffectedDecisionIds(edited, Array.from(buildDefaultProjectGraph([edited], "").nodes.values()))).toContain("D1_FLOW");
+    expect(ensureUniqueRecordIds([{ ...edited }, { ...edited }]).map((r) => r.id)).toEqual([
+      edited.id,
+      `${edited.id}_dup2`,
+    ]);
   });
 });

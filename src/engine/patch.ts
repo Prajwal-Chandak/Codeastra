@@ -1,8 +1,10 @@
+import { ensureUniqueRecordIds } from "./gate.ts";
 import type {
   DeltaPatchResult,
   ProposedPatch,
   RankedQuestion,
   RequirementRecord,
+  RevisionEntry,
 } from "./types.ts";
 
 function findExactMatch(text: string, regex: RegExp): string | null {
@@ -10,14 +12,37 @@ function findExactMatch(text: string, regex: RegExp): string | null {
   return m ? m[0] : null;
 }
 
+function extractPageNum(text: string): number | null {
+  const words: Record<string, number> = {
+    one: 1,
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    six: 6,
+    seven: 7,
+    eight: 8,
+    nine: 9,
+    ten: 10,
+  };
+  const m = text
+    .toLowerCase()
+    .match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[-\s]+pages?\b/);
+  if (!m) return null;
+  if (/^\d+$/.test(m[1])) return parseInt(m[1], 10);
+  return words[m[1]] ?? null;
+}
+
 /**
  * Step 1 of Delta-Patcher: Propose changes WITHOUT mutating records or brief.
- * Keeps original quote and client reply quote separate until the user approves each patch.
+ * Anchors reply spans strictly to `replySourceId` (`reply_offsets`) so reply offsets
+ * never highlight unrelated text in the original request. Also flags conflicting client replies.
  */
 export function proposeClientReplyPatches(
   records: RequirementRecord[],
   activeQuestions: RankedQuestion[],
-  clientReplyText: string
+  clientReplyText: string,
+  replySourceId = "src_reply_1"
 ): ProposedPatch[] {
   const reply = clientReplyText.trim();
   if (!reply) return [];
@@ -32,7 +57,8 @@ export function proposeClientReplyPatches(
     proposedPolarity: RequirementRecord["polarity"],
     explanation: string,
     fallbackCategory: RequirementRecord["category"],
-    resolvedDecisionId?: string
+    resolvedDecisionId?: string,
+    proposedStatus: RequirementRecord["status"] = "confirmed"
   ) => {
     const existing = records.find(predicate);
     const quoteIdx = reply.indexOf(replyQuote);
@@ -41,14 +67,15 @@ export function proposeClientReplyPatches(
 
     proposals.push({
       patchId: `patch_${seq++}`,
-      targetId: existing ? existing.id : `new_${fallbackCategory}_${seq}`,
+      targetId: existing ? existing.id : `new_${fallbackCategory}_${replySourceId}_${seq}`,
       targetLabel: existing ? existing.statement : `Missing ${fallbackCategory.replace(/_/g, " ")}`,
       targetCategory: existing ? existing.category : fallbackCategory,
       previousStatus: existing ? existing.status : "missing",
       proposedStatement,
-      proposedStatus: "confirmed",
+      proposedStatus,
       proposedPolarity,
       originalQuote: existing?.source_quote ?? null,
+      replySourceId,
       replyQuote,
       replyOffsets,
       resolvedDecisionId,
@@ -57,21 +84,45 @@ export function proposeClientReplyPatches(
     });
   };
 
-  // 1. Page count in reply
+  // 1. Page count in reply (including conflict detection against existing confirmed page scope)
   const pageMatch = findExactMatch(
     reply,
     /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[-\s]+pages?\b/i
   );
   if (pageMatch) {
-    pushProposal(
-      (r) => r.category === "scope_pages" && r.status !== "confirmed",
-      `Confirmed page scope: ${pageMatch}`,
-      pageMatch,
-      "required",
-      "Page count resolved from client reply.",
-      "scope_pages",
-      "D4_PAGES"
+    const replyPageNum = extractPageNum(pageMatch);
+    const existingConfirmedPage = records.find(
+      (r) =>
+        r.category === "scope_pages" &&
+        r.status === "confirmed" &&
+        extractPageNum(r.statement + " " + (r.source_quote ?? "")) !== null
     );
+    const prevPageNum = existingConfirmedPage
+      ? extractPageNum(existingConfirmedPage.statement + " " + (existingConfirmedPage.source_quote ?? ""))
+      : null;
+
+    if (existingConfirmedPage && prevPageNum !== null && replyPageNum !== null && prevPageNum !== replyPageNum) {
+      pushProposal(
+        (r) => r.id === existingConfirmedPage.id,
+        `Conflicting page count (${prevPageNum} vs reply ${replyPageNum} pages) — confirm final count`,
+        pageMatch,
+        "required",
+        `Conflict detected: prior confirmed scope specified ${prevPageNum} page(s), reply says "${pageMatch}". Marked unclear until confirmed.`,
+        "scope_pages",
+        undefined,
+        "unclear"
+      );
+    } else {
+      pushProposal(
+        (r) => r.category === "scope_pages" && r.status !== "confirmed",
+        `Confirmed page scope: ${pageMatch}`,
+        pageMatch,
+        "required",
+        "Page count resolved from client reply.",
+        "scope_pages",
+        "D4_PAGES"
+      );
+    }
   }
 
   // 2. Exact calendar date in reply
@@ -123,7 +174,7 @@ export function proposeClientReplyPatches(
     if (chosenQuote) {
       const label = optAMatch ? q1.options[0] ?? "Option A" : q1.options[1] ?? "Option B";
       pushProposal(
-        (r) => r.status === "unclear" && /order|alternative|flow/i.test(r.statement),
+        (r) => r.status === "unclear" && /order|alternative|flow|booking/i.test(r.statement),
         `Confirmed workflow choice: ${label}`,
         chosenQuote,
         "required",
@@ -134,13 +185,39 @@ export function proposeClientReplyPatches(
     }
   }
 
-  // 5. Yes / no confirmation for tentative items
-  const yesMatch = findExactMatch(reply, /\b(?:yes(?:,\s*include\s+[^.!?\n,;]+)?)\b/i);
+  // 5. Conflicting payment / login negation or confirmation
   const noMatch = findExactMatch(
     reply,
-    /\b(?:no\s+(?:chatbot|login|payments?)|skip\s+(?:chatbot|login))\b/i
+    /\b(?:no\s+(?:chatbot|login|payments?|payment\s+gateway)|skip\s+(?:chatbot|login|payments?))\b/i
   );
-  if (yesMatch && records.some((r) => r.polarity === "tentative" && r.status === "unclear")) {
+  const yesMatch = findExactMatch(reply, /\b(?:yes(?:,\s*include\s+[^.!?\n,;]+)?)\b/i);
+
+  if (noMatch) {
+    const conflictsConfirmedPayment =
+      /payment/i.test(noMatch) &&
+      records.some((r) => r.category === "payments" && r.status === "confirmed" && r.polarity === "required");
+    if (conflictsConfirmedPayment) {
+      pushProposal(
+        (r) => r.category === "payments" && r.status === "confirmed",
+        `Conflicting payment requirement vs reply ("${noMatch}") — confirm if excluded`,
+        noMatch,
+        "excluded",
+        `Conflict detected: prior payment requirement vs reply "${noMatch}". Marked unclear until confirmed.`,
+        "payments",
+        undefined,
+        "unclear"
+      );
+    } else if (records.some((r) => r.polarity === "tentative" && r.status === "unclear")) {
+      pushProposal(
+        (r) => r.polarity === "tentative" && r.status === "unclear",
+        `Excluded after client reply: ${noMatch}`,
+        noMatch,
+        "excluded",
+        "Tentative item explicitly declined by client reply.",
+        "features"
+      );
+    }
+  } else if (yesMatch && records.some((r) => r.polarity === "tentative" && r.status === "unclear")) {
     pushProposal(
       (r) => r.polarity === "tentative" && r.status === "unclear",
       `Confirmed optional item: ${yesMatch}`,
@@ -149,23 +226,15 @@ export function proposeClientReplyPatches(
       "Tentative item explicitly confirmed by client reply.",
       "features"
     );
-  } else if (noMatch && records.some((r) => r.polarity === "tentative" && r.status === "unclear")) {
-    pushProposal(
-      (r) => r.polarity === "tentative" && r.status === "unclear",
-      `Excluded after client reply: ${noMatch}`,
-      noMatch,
-      "excluded",
-      "Tentative item explicitly declined by client reply.",
-      "features"
-    );
   }
 
   return proposals;
 }
 
 /**
- * Step 2 of Delta-Patcher: Applies ONLY explicitly approved proposals,
- * preserving the original request quote in `source_quote` and storing `reply_quote` separately.
+ * Step 2 of Delta-Patcher: Applies ONLY explicitly approved proposals.
+ * Preserves original `source_id` / `source_quote` / `offsets` separate from
+ * `reply_source_id` / `reply_quote` / `reply_offsets`.
  */
 export function applyApprovedPatches(
   records: RequirementRecord[],
@@ -178,24 +247,55 @@ export function applyApprovedPatches(
   for (const p of approvedPatches) {
     if (p.decisionState !== "approved") continue;
     const idx = updated.findIndex((r) => r.id === p.targetId);
+    const isConflictPatch = p.proposedStatus === "unclear";
+    const nextVersion = idx >= 0 ? (updated[idx].version ?? 1) + 1 : 1;
+
+    const rev: RevisionEntry = {
+      version: nextVersion,
+      timestamp: new Date().toISOString(),
+      action: "patched",
+      previousStatement: idx >= 0 ? updated[idx].statement : undefined,
+      newStatement: p.proposedStatement,
+      note: p.explanation,
+    };
 
     if (idx >= 0) {
       const prev = updated[idx];
+      const nextFlags = (prev.flags ?? []).filter(
+        (f) => f !== "RELATIVE_DATE" && f !== "TENTATIVE" && f !== "CONDITIONAL"
+      );
+      if (isConflictPatch && !nextFlags.includes("CONTRADICTION")) {
+        nextFlags.push("CONTRADICTION");
+      }
+
       updated[idx] = {
         ...prev,
         statement: p.proposedStatement,
         status: p.proposedStatus,
         polarity: p.proposedPolarity,
-        source_quote: prev.source_quote ?? p.replyQuote,
+        // Keep original source span strictly untouched; record reply span separately!
+        source_id: prev.source_quote ? prev.source_id ?? "src_orig" : p.replySourceId,
+        source_quote: prev.source_quote,
+        offsets: prev.source_quote ? prev.offsets : null,
+        reply_source_id: p.replySourceId,
         reply_quote: p.replyQuote,
-        offsets: prev.offsets ?? p.replyOffsets,
-        provenance: "client_quote",
-        verified: true,
-        version: 2,
-        flags: (prev.flags ?? []).filter(
-          (f) => f !== "RELATIVE_DATE" && f !== "TENTATIVE" && f !== "CONDITIONAL"
-        ),
-        tags: [...new Set([...(prev.tags ?? []), "Confirmed (v2)"])],
+        reply_offsets: p.replyOffsets,
+        provenance: "client_reply",
+        evidence_valid: !isConflictPatch,
+        semantic_support: isConflictPatch ? "partial" : "verified",
+        stale_evidence: false,
+        user_edited: false,
+        verified: !isConflictPatch && p.proposedStatus === "confirmed",
+        approval_state: !isConflictPatch && p.proposedStatus === "confirmed" ? "client_confirmed" : "unreviewed",
+        version: Math.max(2, nextVersion),
+        flags: nextFlags,
+        tags: [
+          ...new Set([
+            ...(prev.tags ?? []).filter((t) => t !== "Needs Re-verification"),
+            isConflictPatch ? "Reply Conflict" : "Confirmed (v2)",
+          ]),
+        ],
+        edit_history: [...(prev.edit_history ?? []), rev],
       };
     } else {
       updated.push({
@@ -204,18 +304,27 @@ export function applyApprovedPatches(
         statement: p.proposedStatement,
         status: p.proposedStatus,
         polarity: p.proposedPolarity,
-        source_quote: null,
-        reply_quote: p.replyQuote,
+        source_id: p.replySourceId,
+        source_quote: p.replyQuote,
         offsets: p.replyOffsets,
+        reply_source_id: p.replySourceId,
+        reply_quote: p.replyQuote,
+        reply_offsets: p.replyOffsets,
         dependencies: [],
-        provenance: "client_quote",
-        verified: true,
+        provenance: "client_reply",
+        evidence_valid: !isConflictPatch,
+        semantic_support: isConflictPatch ? "partial" : "verified",
+        verified: !isConflictPatch && p.proposedStatus === "confirmed",
+        approval_state: !isConflictPatch && p.proposedStatus === "confirmed" ? "client_confirmed" : "unreviewed",
         version: 2,
-        tags: ["Confirmed (v2)"],
+        tags: [isConflictPatch ? "Reply Conflict" : "Confirmed (v2)"],
+        edit_history: [rev],
       });
     }
 
-    if (p.resolvedDecisionId) resolvedDecisionIds.add(p.resolvedDecisionId);
+    if (p.resolvedDecisionId && !isConflictPatch) {
+      resolvedDecisionIds.add(p.resolvedDecisionId);
+    }
     patchesApplied.push({
       targetId: p.targetId,
       previousStatus: p.previousStatus,
@@ -226,7 +335,7 @@ export function applyApprovedPatches(
   }
 
   return {
-    updatedRecords: updated,
+    updatedRecords: ensureUniqueRecordIds(updated),
     resolvedDecisionIds: Array.from(resolvedDecisionIds),
     patchesApplied,
   };
@@ -238,10 +347,14 @@ export function applyApprovedPatches(
 export function applyClientReplyPatch(
   records: RequirementRecord[],
   activeQuestions: RankedQuestion[],
-  clientReplyText: string
+  clientReplyText: string,
+  replySourceId = "src_reply_1"
 ): DeltaPatchResult {
-  const proposals = proposeClientReplyPatches(records, activeQuestions, clientReplyText).map(
-    (p) => ({ ...p, decisionState: "approved" as const })
-  );
+  const proposals = proposeClientReplyPatches(
+    records,
+    activeQuestions,
+    clientReplyText,
+    replySourceId
+  ).map((p) => ({ ...p, decisionState: "approved" as const }));
   return applyApprovedPatches(records, proposals);
 }

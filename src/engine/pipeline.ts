@@ -1,4 +1,5 @@
 import { compileBrief } from "./compile.ts";
+import { compileAcceptanceConditions } from "./dod.ts";
 import { extractFallback } from "./fallback.ts";
 import { runGates } from "./gate.ts";
 import { buildDefaultProjectGraph } from "./graph.ts";
@@ -7,6 +8,7 @@ import { rankQuestions } from "./rank.ts";
 import { computeReadiness } from "./readiness.ts";
 import { generateScenarios } from "./simulator.ts";
 import type {
+  AcceptanceCondition,
   AmbiguityCandidate,
   CompiledBriefOutput,
   GateResult,
@@ -16,26 +18,38 @@ import type {
   ReadinessReport,
   RequirementRecord,
   SimulatorScenario,
-} from "./types";
+  SourceMessage,
+} from "./types.ts";
 
 export interface PipelineOutput {
   mode: "hybrid" | "offline_fallback";
+  sources: SourceMessage[];
   radar: RadarReport;
   gate: GateResult;
   ambiguities: AmbiguityCandidate[];
   scenarios: SimulatorScenario[];
   ranker: RankerOutput;
   readiness: ReadinessReport;
+  acceptanceConditions: AcceptanceCondition[];
   compiled: CompiledBriefOutput;
 }
 
 /**
- * Single unified pipeline used by pasted requests, all 6 samples, and the benchmark runner.
+ * Single unified deterministic analysis pipeline used by UI, samples, and benchmark runner.
  */
 export function runAnalysisPipeline(
   originalText: string,
   llmResult?: LlmExtractionResult
 ): PipelineOutput {
+  const sources: SourceMessage[] = [
+    {
+      id: "src_orig",
+      kind: "original",
+      label: "Original Request",
+      text: originalText,
+      receivedAt: new Date().toISOString(),
+    },
+  ];
   const radar = runVaguenessRadar(originalText);
 
   let candidates: RequirementRecord[];
@@ -46,6 +60,7 @@ export function runAnalysisPipeline(
     mode = "hybrid";
     candidates = llmResult.records.map((r) => ({
       ...r,
+      source_id: "src_orig",
       offsets: null,
       provenance: "client_quote" as const,
     }));
@@ -56,21 +71,31 @@ export function runAnalysisPipeline(
     ambiguities = fb.ambiguity_candidates;
   }
 
-  const gate = runGates(candidates, originalText);
-  const scenarios = generateScenarios(originalText);
-  const graph = buildDefaultProjectGraph(gate.accepted, originalText);
+  const gate = runGates(candidates, originalText, "src_orig");
+  const scenarios = generateScenarios(originalText, llmResult?.hypothetical_branches);
+  const graph = buildDefaultProjectGraph(gate.accepted, originalText, {
+    aiExtraction: llmResult ?? null,
+  });
   const ranker = rankQuestions(graph);
-  const readiness = computeReadiness(gate.accepted, ranker.active);
-  const compiled = compileBrief(originalText, gate.accepted, ranker.active);
+  const readiness = computeReadiness(gate.accepted, ranker.active, {
+    suppressedQuestions: ranker.suppressed,
+    nodes: Array.from(graph.nodes.values()),
+  });
+  const acceptanceConditions = compileAcceptanceConditions(gate.accepted);
+  const compiled = compileBrief(originalText, gate.accepted, ranker.active, {
+    acceptanceConditions,
+  });
 
   return {
     mode,
+    sources,
     radar,
     gate,
     ambiguities,
     scenarios,
     ranker,
     readiness,
+    acceptanceConditions,
     compiled,
   };
 }

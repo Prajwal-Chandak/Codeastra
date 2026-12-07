@@ -1,16 +1,28 @@
 import {
+  AlertTriangle,
+  Check,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   Trash2,
   Undo2,
+  X,
 } from "lucide-react";
 import { useState } from "react";
-import { CATEGORIES, type Category, type CompiledBriefOutput, type RecordStatus, type RequirementRecord } from "../engine/types";
+import {
+  CATEGORIES,
+  type AcceptanceCondition,
+  type Category,
+  type CompiledBriefOutput,
+  type RecordStatus,
+  type RequirementRecord,
+} from "../engine/types";
 import { StatusStamp, type StampKind } from "./StatusStamp";
 
 interface BriefTabProps {
@@ -18,8 +30,14 @@ interface BriefTabProps {
   compiled: CompiledBriefOutput;
   editedBriefText: string;
   onChangeEditedBriefText: (val: string) => void;
-  checkedChecklistIds: Record<string, boolean>;
+  hasBriefConflict: boolean;
+  onResolveBriefConflict: (action: "keep_mine" | "regenerate") => void;
+  completedChecklistIds: Record<string, boolean>;
   onToggleChecklistItem: (id: string) => void;
+  acceptanceConditions: AcceptanceCondition[];
+  onApproveDoD: (id: string) => void;
+  onRejectDoD: (id: string) => void;
+  onEditDoD: (id: string, given: string, when: string, thenText: string) => void;
   onUpdateRecordStatement: (id: string, statement: string) => void;
   onAddManualRequirement: (category: Category, statement: string) => void;
   onRemoveRequirement: (id: string) => void;
@@ -42,8 +60,14 @@ export function BriefTab({
   compiled,
   editedBriefText,
   onChangeEditedBriefText,
-  checkedChecklistIds,
+  hasBriefConflict,
+  onResolveBriefConflict,
+  completedChecklistIds,
   onToggleChecklistItem,
+  acceptanceConditions,
+  onApproveDoD,
+  onRejectDoD,
+  onEditDoD,
   onUpdateRecordStatement,
   onAddManualRequirement,
   onRemoveRequirement,
@@ -56,6 +80,8 @@ export function BriefTab({
   const [newCat, setNewCat] = useState<Category>("features");
   const [newStmt, setNewStmt] = useState("");
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({});
+  const [editingDodId, setEditingDodId] = useState<string | null>(null);
+  const [dodDraft, setDodDraft] = useState({ given: "", when: "", then: "" });
 
   const filteredRecords = records.filter((r) => {
     const matchesFilter =
@@ -72,12 +98,12 @@ export function BriefTab({
   });
 
   const confirmedSectionText = records
-    .filter((r) => r.status === "confirmed" && r.polarity === "required")
+    .filter((r) => r.status === "confirmed" && r.polarity === "required" && !r.stale_evidence)
     .map((r) => `- ${r.statement}`)
     .join("\n");
 
   const tbcSectionText = records
-    .filter((r) => r.status !== "confirmed")
+    .filter((r) => r.status !== "confirmed" || r.stale_evidence)
     .map((r) => `- [To be confirmed] ${r.statement}`)
     .join("\n");
 
@@ -99,16 +125,13 @@ export function BriefTab({
     <div className="space-y-4">
       {/* Export & Action Toolbar */}
       <div
-        className="no-print rounded-lg border p-3 flex flex-wrap items-center gap-2"
-        style={{
-          backgroundColor: "var(--paper-elevated)",
-          borderColor: "var(--rule-strong)",
-        }}
+        className="no-print studio-card rounded-2xl p-3.5 flex flex-wrap items-center gap-2"
+        style={{ borderColor: "var(--rule)" }}
       >
         <button
           type="button"
           onClick={() => onCopyText(editedBriefText, "Brief")}
-          className="touch-target px-3 py-1.5 rounded text-xs font-semibold text-white flex items-center gap-1"
+          className="touch-target interactive-chip px-3 py-1.5 rounded-lg text-xs font-semibold text-white flex items-center gap-1"
           style={{ backgroundColor: "var(--teal)" }}
         >
           <Copy className="w-3.5 h-3.5" aria-hidden="true" />
@@ -117,7 +140,7 @@ export function BriefTab({
         <button
           type="button"
           onClick={() => onCopyText(compiled.checklistMarkdown, "Checklist")}
-          className="touch-target px-3 py-1.5 rounded text-xs font-semibold border flex items-center gap-1"
+          className="touch-target interactive-chip px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1"
           style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
         >
           <Copy className="w-3.5 h-3.5" aria-hidden="true" />
@@ -126,7 +149,7 @@ export function BriefTab({
         <button
           type="button"
           onClick={() => onCopyText(compiled.questionsByTone.whatsapp, "Questions")}
-          className="touch-target px-3 py-1.5 rounded text-xs font-semibold border flex items-center gap-1"
+          className="touch-target interactive-chip px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1"
           style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
         >
           <Copy className="w-3.5 h-3.5" aria-hidden="true" />
@@ -135,8 +158,7 @@ export function BriefTab({
         <button
           type="button"
           onClick={() => onCopyText(fullExportBundle, "All outputs")}
-          className="touch-target px-3 py-1.5 rounded text-xs font-semibold text-white flex items-center gap-1"
-          style={{ backgroundColor: "var(--vermilion)" }}
+          className="touch-target btn-primary-redline px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1"
         >
           <Copy className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Copy All</span>
@@ -146,7 +168,7 @@ export function BriefTab({
           <button
             type="button"
             onClick={() => downloadFile("briefready-brief.md", fullExportBundle, "text/markdown")}
-            className="touch-target px-2.5 py-1.5 rounded text-xs font-medium border flex items-center gap-1"
+            className="touch-target px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1"
             style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -155,7 +177,7 @@ export function BriefTab({
           <button
             type="button"
             onClick={() => downloadFile("briefready-brief.txt", fullExportBundle, "text/plain")}
-            className="touch-target px-2.5 py-1.5 rounded text-xs font-medium border flex items-center gap-1"
+            className="touch-target px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1"
             style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -164,7 +186,7 @@ export function BriefTab({
           <button
             type="button"
             onClick={() => window.print()}
-            className="touch-target px-2.5 py-1.5 rounded text-xs font-medium border flex items-center gap-1"
+            className="touch-target px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1"
             style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
           >
             <Printer className="w-3.5 h-3.5" aria-hidden="true" />
@@ -176,7 +198,7 @@ export function BriefTab({
       {/* Undo Delete Banner */}
       {lastDeletedRecord && (
         <div
-          className="no-print p-2.5 rounded border flex items-center justify-between gap-2 text-xs"
+          className="no-print p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs"
           style={{
             backgroundColor: "var(--amber-soft)",
             borderColor: "var(--amber)",
@@ -186,7 +208,7 @@ export function BriefTab({
           <button
             type="button"
             onClick={onUndoDelete}
-            className="touch-target px-2.5 py-1 rounded font-semibold border flex items-center gap-1"
+            className="touch-target px-2.5 py-1 rounded-lg font-semibold border flex items-center gap-1"
             style={{
               backgroundColor: "var(--paper-elevated)",
               borderColor: "var(--amber)",
@@ -200,13 +222,7 @@ export function BriefTab({
       )}
 
       {/* Search + Status Filter + Manual Add */}
-      <div
-        className="no-print rounded-lg border p-3 space-y-2.5"
-        style={{
-          backgroundColor: "var(--paper-elevated)",
-          borderColor: "var(--rule)",
-        }}
-      >
+      <div className="no-print studio-card rounded-2xl p-3.5 space-y-2.5" style={{ borderColor: "var(--rule)" }}>
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <Search
@@ -220,7 +236,7 @@ export function BriefTab({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search requirements or quotes..."
               aria-label="Search requirements"
-              className="w-full pl-8 pr-3 py-2 rounded border text-xs"
+              className="w-full pl-8 pr-3 py-2 rounded-lg border text-xs"
               style={{
                 backgroundColor: "var(--paper-bg)",
                 borderColor: "var(--rule-strong)",
@@ -235,10 +251,10 @@ export function BriefTab({
                 key={opt}
                 type="button"
                 onClick={() => setFilter(opt)}
-                className="touch-target px-2.5 py-1 rounded text-xs font-semibold capitalize border"
+                className="touch-target px-2.5 py-1 rounded-lg text-xs font-semibold capitalize border"
                 style={{
                   backgroundColor: filter === opt ? "var(--ink)" : "var(--paper-bg)",
-                  color: filter === opt ? "var(--paper-bg)" : "var(--ink)",
+                  color: filter === opt ? "var(--paper-elevated)" : "var(--ink)",
                   borderColor: "var(--rule-strong)",
                 }}
               >
@@ -263,7 +279,7 @@ export function BriefTab({
             value={newCat}
             onChange={(e) => setNewCat(e.target.value as Category)}
             aria-label="New requirement category"
-            className="px-2.5 py-2 rounded border text-xs"
+            className="px-2.5 py-2 rounded-lg border text-xs"
             style={{
               backgroundColor: "var(--paper-bg)",
               borderColor: "var(--rule-strong)",
@@ -282,7 +298,7 @@ export function BriefTab({
             onChange={(e) => setNewStmt(e.target.value)}
             placeholder="Add builder-proposed requirement (tagged [Unconfirmed])..."
             aria-label="New builder-proposed requirement"
-            className="flex-1 px-3 py-2 rounded border text-xs"
+            className="flex-1 px-3 py-2 rounded-lg border text-xs"
             style={{
               backgroundColor: "var(--paper-bg)",
               borderColor: "var(--rule-strong)",
@@ -292,7 +308,7 @@ export function BriefTab({
           <button
             type="submit"
             disabled={!newStmt.trim()}
-            className="touch-target px-3 py-2 rounded text-xs font-semibold text-white flex items-center gap-1 disabled:opacity-50"
+            className="touch-target px-3 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1 disabled:opacity-50"
             style={{ backgroundColor: "var(--teal)" }}
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -302,13 +318,7 @@ export function BriefTab({
       </div>
 
       {/* Editable Requirements & [To be confirmed] Slots */}
-      <div
-        className="rounded-lg border p-3.5 space-y-2.5 print-container"
-        style={{
-          backgroundColor: "var(--paper-elevated)",
-          borderColor: "var(--rule-strong)",
-        }}
-      >
+      <div className="studio-card rounded-2xl p-4 space-y-2.5 print-container" style={{ borderColor: "var(--rule)" }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
             Structured Brief Items ({filteredRecords.length})
@@ -335,12 +345,12 @@ export function BriefTab({
 
         <div className="space-y-2">
           {filteredRecords.map((rec) => {
-            const isTbc = rec.status !== "confirmed";
+            const isTbc = rec.status !== "confirmed" || rec.stale_evidence || rec.provenance === "builder_proposed";
             const isExp = Boolean(expandedEvidence[rec.id]);
             return (
               <div
                 key={rec.id}
-                className="p-2.5 rounded border space-y-1.5"
+                className="p-2.5 rounded-xl border space-y-1.5"
                 style={{
                   backgroundColor: isTbc ? "var(--amber-soft)" : "var(--paper-bg)",
                   borderColor: isTbc ? "var(--amber)" : "var(--rule)",
@@ -395,13 +405,12 @@ export function BriefTab({
                   </div>
                 </div>
 
-                {/* Contenteditable-free input */}
                 <input
                   type="text"
                   value={rec.statement}
                   onChange={(e) => onUpdateRecordStatement(rec.id, e.target.value)}
                   aria-label={`Statement for ${rec.id}`}
-                  className="w-full px-2.5 py-1.5 rounded border text-xs font-medium"
+                  className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-medium"
                   style={{
                     backgroundColor: "var(--paper-elevated)",
                     borderColor: "var(--rule-strong)",
@@ -413,13 +422,14 @@ export function BriefTab({
                   <div className="text-[11px] font-mono-code pt-1 space-y-0.5" style={{ color: "var(--ink-secondary)" }}>
                     <div>
                       Original quote:{" "}
-                      {rec.source_quote ? `"${rec.source_quote}"` : "None (missing field)"}
+                      {rec.source_quote ? `"${rec.source_quote}"` : "None"}
+                      {rec.stale_evidence ? " (invalidated after edit)" : ""}
                     </div>
                     {rec.reply_quote && <div>Reply quote: &ldquo;{rec.reply_quote}&rdquo;</div>}
                     <div>
                       Provenance:{" "}
                       {rec.user_edited
-                        ? "User-edited"
+                        ? `User-edited (${rec.approval_state ?? "unreviewed"})`
                         : rec.provenance === "builder_proposed"
                         ? "Builder-Proposed [Unconfirmed]"
                         : "Client Quote"}
@@ -432,36 +442,243 @@ export function BriefTab({
         </div>
       </div>
 
-      {/* Interactive Deliverables Checklist */}
-      <div
-        className="rounded-lg border p-3.5 print-container"
-        style={{
-          backgroundColor: "var(--paper-elevated)",
-          borderColor: "var(--rule-strong)",
-        }}
-      >
-        <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider mb-2">
-          Deliverables Checklist
-        </h3>
+      {/* Definition-of-Done (Given-When-Then) Compiler */}
+      <div className="studio-card rounded-2xl p-4 space-y-3 print-container" style={{ borderColor: "var(--rule)" }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <CheckSquare className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
+            <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
+              Definition-of-Done Compiler (Given–When–Then)
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onCopyText(
+                acceptanceConditions
+                  .filter((ac) => ac.status !== "rejected")
+                  .map(
+                    (ac) =>
+                      `[${ac.status.toUpperCase()}] ${ac.requirementStatement}\nGiven ${ac.given}\nWhen ${ac.when}\nThen ${ac.then}`
+                  )
+                  .join("\n\n"),
+                "Acceptance Conditions"
+              )
+            }
+            className="no-print px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1"
+            style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
+          >
+            <Copy className="w-3 h-3" />
+            <span>Copy DoD</span>
+          </button>
+        </div>
+
+        <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
+          Proposed observable acceptance criteria linked to requirement IDs. Only{" "}
+          <strong>Approved</strong> conditions appear in the exported brief.
+        </p>
+
+        {acceptanceConditions.length === 0 ? (
+          <p className="text-xs italic" style={{ color: "var(--ink-muted)" }}>
+            No testable non-missing requirements extracted yet.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {acceptanceConditions.map((ac) => {
+              const isEditing = editingDodId === ac.id;
+              return (
+                <div
+                  key={ac.id}
+                  className="p-3 rounded-xl border text-xs space-y-1.5"
+                  style={{
+                    backgroundColor:
+                      ac.status === "approved"
+                        ? "var(--teal-soft)"
+                        : ac.status === "rejected"
+                        ? "var(--paper-subtle)"
+                        : "var(--paper-bg)",
+                    borderColor: ac.needsReview
+                      ? "var(--vermilion)"
+                      : ac.status === "approved"
+                      ? "var(--teal)"
+                      : "var(--rule)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">{ac.requirementStatement}</span>
+                    <div className="flex items-center gap-1.5 font-mono-code text-[10px]">
+                      {ac.needsReview && (
+                        <span
+                          className="px-1.5 py-0.5 rounded font-bold"
+                          style={{ backgroundColor: "var(--vermilion-soft)", color: "var(--vermilion)" }}
+                        >
+                          REQUIRES REVIEW
+                        </span>
+                      )}
+                      <span
+                        className="px-1.5 py-0.5 rounded uppercase font-bold"
+                        style={{
+                          backgroundColor: "var(--paper-elevated)",
+                          color:
+                            ac.status === "approved"
+                              ? "var(--teal)"
+                              : ac.status === "rejected"
+                              ? "var(--ink-muted)"
+                              : "var(--amber)",
+                        }}
+                      >
+                        {ac.status}
+                      </span>
+                    </div>
+                  </div>
+
+                  {ac.untestableReason && (
+                    <div className="text-[11px] font-mono-code" style={{ color: "var(--amber)" }}>
+                      Note: {ac.untestableReason}
+                    </div>
+                  )}
+
+                  {isEditing ? (
+                    <div className="space-y-1.5 pt-1">
+                      <input
+                        type="text"
+                        value={dodDraft.given}
+                        onChange={(e) => setDodDraft((d) => ({ ...d, given: e.target.value }))}
+                        aria-label="Given condition"
+                        className="w-full px-2 py-1 rounded border text-xs"
+                        style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule-strong)" }}
+                      />
+                      <input
+                        type="text"
+                        value={dodDraft.when}
+                        onChange={(e) => setDodDraft((d) => ({ ...d, when: e.target.value }))}
+                        aria-label="When action"
+                        className="w-full px-2 py-1 rounded border text-xs"
+                        style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule-strong)" }}
+                      />
+                      <input
+                        type="text"
+                        value={dodDraft.then}
+                        onChange={(e) => setDodDraft((d) => ({ ...d, then: e.target.value }))}
+                        aria-label="Then outcome"
+                        className="w-full px-2 py-1 rounded border text-xs"
+                        style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule-strong)" }}
+                      />
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEditDoD(ac.id, dodDraft.given, dodDraft.when, dodDraft.then);
+                            setEditingDodId(null);
+                          }}
+                          className="px-2.5 py-1 rounded text-[11px] font-semibold text-white"
+                          style={{ backgroundColor: "var(--teal)" }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingDodId(null)}
+                          className="px-2.5 py-1 rounded text-[11px] border"
+                          style={{ borderColor: "var(--rule-strong)" }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5 font-mono-code text-[11px]" style={{ color: "var(--ink-secondary)" }}>
+                      <div>
+                        <strong>Given:</strong> {ac.given}
+                      </div>
+                      <div>
+                        <strong>When:</strong> {ac.when}
+                      </div>
+                      <div>
+                        <strong>Then:</strong> {ac.then}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="no-print flex flex-wrap gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onApproveDoD(ac.id)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1"
+                      style={{ borderColor: "var(--teal)", color: "var(--teal)" }}
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>Approve</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingDodId(ac.id);
+                        setDodDraft({ given: ac.given, when: ac.when, then: ac.then });
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium border"
+                      style={{ borderColor: "var(--rule-strong)" }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRejectDoD(ac.id)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1"
+                      style={{ borderColor: "var(--vermilion)", color: "var(--vermilion)" }}
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Reject</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Deliverables Checklist (Separates Scope Confirmed from Implementation Completed) */}
+      <div className="studio-card rounded-2xl p-4 print-container" style={{ borderColor: "var(--rule)" }}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
+            Deliverables Checklist (Scope vs Implementation Completion)
+          </h3>
+          <span className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
+            Checkboxes track build completion (live synced to Copy Checklist)
+          </span>
+        </div>
         <ul className="space-y-1.5">
           {compiled.checklistItems.map((item) => {
-            const checked = checkedChecklistIds[item.id] ?? item.checked;
+            const done = Boolean(completedChecklistIds[item.id]);
             return (
               <li key={item.id}>
-                <label className="flex items-start gap-2.5 text-xs cursor-pointer p-1.5 rounded">
+                <label className="flex items-start gap-2.5 text-xs cursor-pointer p-1.5 rounded-lg hover:opacity-90">
                   <input
                     type="checkbox"
-                    checked={checked}
+                    checked={done}
                     onChange={() => onToggleChecklistItem(item.id)}
                     className="mt-0.5 w-4 h-4 accent-teal-700"
                   />
-                  <span
-                    style={{
-                      color: item.tbc ? "var(--amber)" : "var(--ink)",
-                      fontWeight: item.tbc ? 600 : 400,
-                    }}
-                  >
-                    {item.text}
+                  <span className="flex-1">
+                    <span
+                      style={{
+                        color: item.tbc ? "var(--amber)" : "var(--ink)",
+                        fontWeight: item.tbc ? 600 : 400,
+                        textDecoration: done ? "line-through" : "none",
+                      }}
+                    >
+                      {item.text}
+                    </span>
+                    <span
+                      className="ml-2 text-[10px] font-mono-code px-1.5 py-0.5 rounded"
+                      style={{
+                        backgroundColor: item.scopeConfirmed ? "var(--teal-soft)" : "var(--amber-soft)",
+                        color: item.scopeConfirmed ? "var(--teal)" : "var(--amber)",
+                      }}
+                    >
+                      {item.scopeConfirmed ? "Scope Confirmed" : "Scope Pending"}
+                    </span>
                   </span>
                 </label>
               </li>
@@ -470,17 +687,48 @@ export function BriefTab({
         </ul>
       </div>
 
-      {/* Editable Full Brief Textarea (contenteditable-free) */}
-      <div
-        className="rounded-lg border p-3.5 print-container"
-        style={{
-          backgroundColor: "var(--paper-elevated)",
-          borderColor: "var(--rule-strong)",
-        }}
-      >
+      {/* Editable Full Brief Textarea with Conflict-Aware Regeneration */}
+      <div className="studio-card rounded-2xl p-4 space-y-2.5 print-container" style={{ borderColor: "var(--rule)" }}>
+        {hasBriefConflict && (
+          <div
+            className="no-print p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{
+              backgroundColor: "var(--amber-soft)",
+              borderColor: "var(--amber)",
+            }}
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" style={{ color: "var(--amber)" }} />
+              <span>
+                <strong>Scope changed after your manual brief edits.</strong> Your custom text is
+                preserved.
+              </span>
+            </div>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => onResolveBriefConflict("keep_mine")}
+                className="px-2.5 py-1 rounded-lg border font-semibold"
+                style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule-strong)" }}
+              >
+                Keep my edits
+              </button>
+              <button
+                type="button"
+                onClick={() => onResolveBriefConflict("regenerate")}
+                className="px-2.5 py-1 rounded-lg font-semibold text-white flex items-center gap-1"
+                style={{ backgroundColor: "var(--teal)" }}
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Regenerate brief</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <label
           htmlFor="editable-brief-textarea"
-          className="block text-xs font-mono-code font-bold uppercase tracking-wider mb-2"
+          className="block text-xs font-mono-code font-bold uppercase tracking-wider"
         >
           Compiled Editable Brief (Markdown / Plain Text)
         </label>
@@ -489,7 +737,7 @@ export function BriefTab({
           rows={12}
           value={editedBriefText}
           onChange={(e) => onChangeEditedBriefText(e.target.value)}
-          className="w-full rounded border p-3 font-mono-code text-xs leading-relaxed"
+          className="w-full rounded-xl border p-3 font-mono-code text-xs leading-relaxed"
           style={{
             backgroundColor: "var(--paper-bg)",
             borderColor: "var(--rule-strong)",

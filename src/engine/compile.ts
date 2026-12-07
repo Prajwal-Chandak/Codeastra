@@ -1,8 +1,9 @@
 import type {
+  AcceptanceCondition,
   CompiledBriefOutput,
   RankedQuestion,
   RequirementRecord,
-} from "./types";
+} from "./types.ts";
 
 function assertNotHypothetical(record: RequirementRecord): void {
   const raw = record as RequirementRecord & { hypothetical?: boolean };
@@ -14,27 +15,83 @@ function assertNotHypothetical(record: RequirementRecord): void {
 }
 
 /**
+ * Compiler-level confirmation invariant (Defect 2 protection).
+ * Even if UI state sets `status = "confirmed"`, the compiler rejects unverified,
+ * stale-evidence, semantic-mismatch, or builder-proposed claims from Confirmed scope.
+ */
+export function isEligibleForConfirmedBrief(rec: RequirementRecord): boolean {
+  assertNotHypothetical(rec);
+  if (rec.status !== "confirmed") return false;
+  if (rec.provenance === "builder_proposed") return false;
+  if (rec.user_edited === true && rec.verified !== true) return false;
+  if (rec.evidence_valid === false || rec.stale_evidence === true) return false;
+  if (rec.semantic_support === "mismatch" || rec.semantic_support === "unverified") return false;
+  if (rec.verified === false) return false;
+  if (rec.provenance === "client_quote" && (!rec.source_quote || !rec.offsets)) return false;
+  if (rec.provenance === "client_reply" && !rec.reply_quote && !rec.source_quote) return false;
+  return true;
+}
+
+/**
  * Deterministically compiles the editable brief, deliverables checklist,
- * and 3-tone client questions from verified RequirementRecords + ranked questions.
- * Zero LLM calls. Rejects any hypothetical simulator scenario.
+ * approved acceptance conditions, and 3-tone client questions. Zero LLM calls.
  */
 export function compileBrief(
   originalText: string,
   records: RequirementRecord[],
-  activeQuestions: RankedQuestion[]
+  activeQuestions: RankedQuestion[],
+  options?: {
+    acceptanceConditions?: AcceptanceCondition[];
+    completedChecklistIds?: Record<string, boolean>;
+  }
 ): CompiledBriefOutput {
   for (const rec of records) {
     assertNotHypothetical(rec);
   }
 
-  const confirmedRequired = records.filter(
-    (r) => r.status === "confirmed" && r.polarity === "required"
-  );
-  const confirmedExcluded = records.filter(
-    (r) => r.status === "confirmed" && r.polarity === "excluded"
-  );
-  const unclear = records.filter((r) => r.status === "unclear");
-  const missing = records.filter((r) => r.status === "missing");
+  let rejectedFromConfirmedCount = 0;
+
+  const confirmedRequired: RequirementRecord[] = [];
+  const confirmedExcluded: RequirementRecord[] = [];
+  const unclearOrInvalidated: Array<{ rec: RequirementRecord; compilerNote?: string }> = [];
+  const missing: RequirementRecord[] = [];
+
+  for (const r of records) {
+    if (r.status === "missing") {
+      missing.push(r);
+      continue;
+    }
+
+    if (r.status === "confirmed") {
+      if (!isEligibleForConfirmedBrief(r)) {
+        rejectedFromConfirmedCount += 1;
+        const note =
+          r.stale_evidence || r.user_edited
+            ? "Stale quote after user edit — re-verification required"
+            : r.provenance === "builder_proposed"
+            ? "Builder-Proposed — awaiting client confirmation"
+            : "Failed compiler confirmation invariant";
+        unclearOrInvalidated.push({ rec: r, compilerNote: note });
+        continue;
+      }
+
+      if (r.polarity === "excluded") {
+        confirmedExcluded.push(r);
+      } else {
+        confirmedRequired.push(r);
+      }
+    } else {
+      unclearOrInvalidated.push({
+        rec: r,
+        compilerNote:
+          r.approval_state === "builder_approved"
+            ? "Builder-Approved [Awaiting Client]"
+            : r.stale_evidence
+            ? "Edited by user — original quote invalidated"
+            : undefined,
+      });
+    }
+  }
 
   const originalRequestQuoted = originalText
     .split(/\r?\n/)
@@ -44,14 +101,18 @@ export function compileBrief(
   const lines: string[] = [];
   lines.push("# Project Brief (Draft — Scope Intelligence)");
   lines.push("");
-  lines.push("## 1. Confirmed Requirements");
+  lines.push("## 1. Confirmed Requirements (Client-Verified Evidence)");
   if (confirmedRequired.length === 0) {
     lines.push("- [To be confirmed] No explicit requirements have passed verification yet.");
   } else {
     for (const r of confirmedRequired) {
-      const quotePart = r.source_quote ? ` _(Quote: "${r.source_quote}")_` : "";
+      const quoteStr = r.reply_quote
+        ? ` _(Client reply: "${r.reply_quote}")_`
+        : r.source_quote
+        ? ` _(Quote: "${r.source_quote}")_`
+        : "";
       const tagPart = r.tags?.length ? ` [${r.tags.join(", ")}]` : "";
-      lines.push(`- **${r.statement}**${quotePart}${tagPart}`);
+      lines.push(`- **${r.statement}**${quoteStr}${tagPart}`);
     }
   }
 
@@ -67,14 +128,21 @@ export function compileBrief(
   }
 
   lines.push("");
-  lines.push("## 3. Unclear Wording & Conditional Items (Needs Clarification)");
-  if (unclear.length === 0) {
+  lines.push("## 3. Unclear Wording, Edits & Builder Proposals (Needs Confirmation)");
+  if (unclearOrInvalidated.length === 0) {
     lines.push("- None flagged.");
   } else {
-    for (const r of unclear) {
-      const quotePart = r.source_quote ? ` _(Quote: "${r.source_quote}")_` : "";
+    for (const { rec: r, compilerNote } of unclearOrInvalidated) {
+      // Never print stale original quote as valid support when evidence was invalidated by user edits
+      const quotePart =
+        !r.stale_evidence && !r.user_edited && r.source_quote
+          ? ` _(Quote: "${r.source_quote}")_`
+          : r.stale_evidence
+          ? " _(Original quote invalidated after edit)_"
+          : "";
       const flagPart = r.flags?.length ? ` [${r.flags.join(", ")}]` : "";
-      lines.push(`- [To be confirmed] ${r.statement}${quotePart}${flagPart}`);
+      const notePart = compilerNote ? ` (${compilerNote})` : "";
+      lines.push(`- [To be confirmed] ${r.statement}${quotePart}${flagPart}${notePart}`);
     }
   }
 
@@ -88,48 +156,69 @@ export function compileBrief(
     }
   }
 
+  const approvedDoD = (options?.acceptanceConditions ?? []).filter(
+    (ac) => ac.status === "approved" && !ac.needsReview
+  );
+  if (approvedDoD.length > 0) {
+    lines.push("");
+    lines.push("## 5. Approved Acceptance Conditions (Definition of Done)");
+    for (const ac of approvedDoD) {
+      lines.push(`- **${ac.requirementStatement}**: Given ${ac.given}, when ${ac.when}, then ${ac.then}.`);
+    }
+  }
+
   lines.push("");
-  lines.push("## 5. Original Client Request (Verbatim)");
+  lines.push(`## ${approvedDoD.length > 0 ? "6" : "5"}. Original Client Request (Verbatim)`);
   lines.push(originalRequestQuoted);
 
-  // Deliverables checklist: confirmed required checked; unclear & missing marked [To be confirmed]
+  // Deliverables checklist: separates Scope Confirmed vs Implementation Completed!
+  const completedMap = options?.completedChecklistIds ?? {};
   const checklistItems: CompiledBriefOutput["checklistItems"] = [];
+
   for (const r of confirmedRequired) {
+    const done = Boolean(completedMap[r.id]);
     checklistItems.push({
       id: r.id,
       text: r.statement,
-      checked: true,
+      scopeConfirmed: true,
+      completed: done,
+      checked: done,
       tbc: false,
     });
   }
   for (const r of confirmedExcluded) {
+    const done = Boolean(completedMap[r.id]);
     checklistItems.push({
       id: r.id,
       text: `Out of scope: ${r.statement}`,
-      checked: true,
+      scopeConfirmed: true,
+      completed: done,
+      checked: done,
       tbc: false,
       excluded: true,
     });
   }
-  for (const r of [...unclear, ...missing]) {
+  for (const { rec: r } of [...unclearOrInvalidated, ...missing.map((rec) => ({ rec }))]) {
+    const done = Boolean(completedMap[r.id]);
     checklistItems.push({
       id: r.id,
       text: `${r.statement} — [To be confirmed]`,
+      scopeConfirmed: false,
+      completed: done,
       checked: false,
       tbc: true,
     });
   }
 
   const checklistMarkdown = [
-    "# Deliverables Checklist",
-    ...checklistItems.map((item) =>
-      item.checked
-        ? `- [x] ${item.text}`
-        : `- [ ] ${item.text}`
-    ),
+    "# Deliverables Checklist (Scope vs Implementation Status)",
+    ...checklistItems.map((item) => {
+      const box = item.completed ? "[x]" : "[ ]";
+      const scopeTag = item.scopeConfirmed ? "(Scope Confirmed)" : "(Scope Pending)";
+      return `- ${box} ${item.text} ${scopeTag}`;
+    }),
   ].join("\n");
 
-  // Top 5 prioritised active questions across 3 tones
   const topQuestions = activeQuestions.slice(0, 5);
 
   const whatsappLines = [
@@ -149,24 +238,21 @@ export function compileBrief(
     "Thank you for sending over your project request. Based on your message, here is what we have confirmed so far:",
     ...(confirmedRequired.length > 0
       ? confirmedRequired.map((r) => `- ${r.statement}`)
-      : ["- Initial project intent received (details pending confirmation)."]),
+      : ["- Core details to be finalized once the items below are confirmed."]),
     "",
-    "Before we lock in a timeline and start building, could you please clarify the items below?",
-    "",
-    ...topQuestions.map((q, i) => `${i + 1}. (${q.tier}) ${q.prompt}`),
-    "",
-    "Once confirmed, we will finalise the deliverables checklist and kick off.",
+    "Before locking the brief and timeline, please clarify these prioritised items:",
+    ...topQuestions.map((q, i) => `${i + 1}. [${q.tier}] ${q.prompt}`),
     "",
     "Best regards,",
   ];
 
   const markdownLines = [
-    "# Client Clarification Questions (Prioritised)",
+    "## Client Clarification Questions",
     "",
-    ...topQuestions.map(
-      (q, i) =>
-        `${i + 1}. **[${q.tier}]** ${q.prompt}\n   - Options: ${q.options.join(", ")}\n   - _Why this rank:_ ${q.whyThisRank}`
-    ),
+    ...topQuestions.map((q, i) => {
+      const opts = q.options.length > 0 ? `\n  - Options: ${q.options.join(" / ")}` : "";
+      return `${i + 1}. **[${q.tier} • score ${q.score.toFixed(2)}]** ${q.prompt}${opts}\n  - _Why this rank:_ ${q.whyThisRank}`;
+    }),
   ];
 
   return {
@@ -179,5 +265,7 @@ export function compileBrief(
       email: emailLines.join("\n"),
       markdown: markdownLines.join("\n"),
     },
+    confirmedCount: confirmedRequired.length,
+    rejectedFromConfirmedCount,
   };
 }

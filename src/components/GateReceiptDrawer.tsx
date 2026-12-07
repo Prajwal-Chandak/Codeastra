@@ -21,17 +21,18 @@ export function GateReceiptDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/40"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-sm animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label="Gate Receipt — Blocked Claims"
     >
       <div
-        className="w-full max-w-md h-full overflow-y-auto p-5 border-l shadow-xl space-y-4"
+        className="w-full max-w-md h-full overflow-y-auto p-5 border-l space-y-4 animate-drawer-in"
         style={{
-          backgroundColor: "var(--paper-bg)",
-          borderColor: "var(--rule-strong)",
+          backgroundColor: "var(--paper-elevated)",
+          borderColor: "var(--rule)",
           color: "var(--ink)",
+          boxShadow: "var(--shadow-modal)",
         }}
       >
         <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: "var(--rule)" }}>

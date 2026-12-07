@@ -5,17 +5,17 @@ import {
   FileText,
   FlaskConical,
   HelpCircle,
+  Moon,
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  Sun,
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BreakMePanel } from "./components/BreakMePanel";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BriefTab } from "./components/BriefTab";
 import { EvidenceTab } from "./components/EvidenceTab";
-import { GateReceiptDrawer } from "./components/GateReceiptDrawer";
 import { PaperDocumentPane } from "./components/PaperDocumentPane";
 import { QuestionsTab } from "./components/QuestionsTab";
 import { ScopeLabTab } from "./components/ScopeLabTab";
@@ -25,37 +25,51 @@ import {
   type BreakMePreset,
 } from "./engine/breakme";
 import { compileBrief } from "./engine/compile";
+import { compileAcceptanceConditions } from "./engine/dod";
 import { extractFallback } from "./engine/fallback";
 import {
   addManualRecord,
   confirmRecord,
   editRecord,
+  ensureUniqueRecordIds,
   holdRecord,
   runGates,
 } from "./engine/gate";
-import { buildDefaultProjectGraph } from "./engine/graph";
+import { buildDefaultProjectGraph, findAffectedDecisionIds } from "./engine/graph";
 import { applyApprovedPatches, proposeClientReplyPatches } from "./engine/patch";
 import { maskPiiBeforeSend, restorePiiTokens } from "./engine/pii";
 import { runVaguenessRadar } from "./engine/radar";
 import { recomputeWithResolved } from "./engine/rank";
 import { computeReadiness } from "./engine/readiness";
-import { LlmExtractionSchema } from "./engine/schema";
+import { LlmExtractionSchema, WorkspaceSnapshotSchema } from "./engine/schema";
 import { generateScenarios, proposeFromScenarioChoice } from "./engine/simulator";
 import type {
+  AcceptanceCondition,
+  AmbiguityCandidate,
   Category,
+  DecisionResolution,
   LlmExtractionResult,
   ProposedPatch,
   QuarantinedRecord,
   RequirementRecord,
   SimulatorScenario,
+  SourceMessage,
 } from "./engine/types";
+
+const GateReceiptDrawer = lazy(() =>
+  import("./components/GateReceiptDrawer").then((m) => ({ default: m.GateReceiptDrawer }))
+);
+const BreakMePanel = lazy(() =>
+  import("./components/BreakMePanel").then((m) => ({ default: m.BreakMePanel }))
+);
 
 type WorkbenchTab = "evidence" | "scope" | "questions" | "brief";
 type MobilePane = "request" | "results";
 
-const STORAGE_KEY = "briefready_workspace_v1";
+const STORAGE_KEY = "briefready_workspace_v2";
 
 export default function App() {
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [screen, setScreen] = useState<"intake" | "workbench">("intake");
   const [inputText, setInputText] = useState("");
   const [maskPii, setMaskPii] = useState(true);
@@ -68,18 +82,31 @@ export default function App() {
     }
   });
 
-  // Async API state
+  // Async API state + race-condition sequence counter
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [progressLabel, setProgressLabel] = useState("Running local Vagueness Radar...");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const analysisSeqRef = useRef(0);
 
-  // Workbench core state
+  // Canonical Source Messages & Extraction State
   const [engineMode, setEngineMode] = useState<"hybrid" | "offline_fallback">("offline_fallback");
+  const [sources, setSources] = useState<SourceMessage[]>([
+    {
+      id: "src_orig",
+      kind: "original",
+      label: "Original Request",
+      text: "",
+      receivedAt: "",
+    },
+  ]);
+  const [activeSourceId, setActiveSourceId] = useState("src_orig");
   const [baseCandidates, setBaseCandidates] = useState<RequirementRecord[]>([]);
+  const [aiExtraction, setAiExtraction] = useState<LlmExtractionResult | null>(null);
+  const [ambiguities, setAmbiguities] = useState<AmbiguityCandidate[]>([]);
   const [records, setRecords] = useState<RequirementRecord[]>([]);
   const [quarantined, setQuarantined] = useState<QuarantinedRecord[]>([]);
-  const [resolvedDecisionIds, setResolvedDecisionIds] = useState<Set<string>>(new Set());
+  const [resolutions, setResolutions] = useState<Record<string, DecisionResolution>>({});
   const [activeTab, setActiveTab] = useState<WorkbenchTab>("evidence");
   const [mobilePane, setMobilePane] = useState<MobilePane>("results");
 
@@ -91,9 +118,13 @@ export default function App() {
   const [breakMeOpen, setBreakMeOpen] = useState(false);
   const [confirmStartOver, setConfirmStartOver] = useState(false);
 
-  // Brief / Delta-Patcher / Undo state
+  // Brief / DoD / Delta-Patcher / Undo state
   const [editedBriefText, setEditedBriefText] = useState("");
-  const [checkedChecklistIds, setCheckedChecklistIds] = useState<Record<string, boolean>>({});
+  const [isBriefManuallyEdited, setIsBriefManuallyEdited] = useState(false);
+  const [hasBriefConflict, setHasBriefConflict] = useState(false);
+  const lastAutoBriefRef = useRef("");
+  const [completedChecklistIds, setCompletedChecklistIds] = useState<Record<string, boolean>>({});
+  const [acceptanceConditions, setAcceptanceConditions] = useState<AcceptanceCondition[]>([]);
   const [lastDeletedRecord, setLastDeletedRecord] = useState<RequirementRecord | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
   const [proposedPatches, setProposedPatches] = useState<ProposedPatch[]>([]);
@@ -104,28 +135,85 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
     if (!toastMsg) return;
-    const t = setTimeout(() => setToastMsg(null), 2600);
+    const t = setTimeout(() => setToastMsg(null), 2800);
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  // Opt-in localStorage persistence
+  // Opt-in localStorage persistence (validated schema v2)
   useEffect(() => {
     if (!saveLocallyOptIn || screen !== "workbench") return;
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ inputText, records, engineMode })
-      );
+      const payload = {
+        version: 2 as const,
+        engineMode,
+        sources,
+        records,
+        resolutions,
+        completedChecklistIds,
+        editedBriefText,
+        isBriefManuallyEdited,
+        acceptanceConditions,
+        savedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       setHasLocalSavedData(true);
     } catch {
       // Ignore storage quota errors
     }
-  }, [saveLocallyOptIn, screen, inputText, records, engineMode]);
+  }, [
+    saveLocallyOptIn,
+    screen,
+    engineMode,
+    sources,
+    records,
+    resolutions,
+    completedChecklistIds,
+    editedBriefText,
+    isBriefManuallyEdited,
+    acceptanceConditions,
+  ]);
+
+  const handleRestoreLocalDraft = () => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = WorkspaceSnapshotSchema.safeParse(JSON.parse(raw));
+      if (!parsed.success) {
+        localStorage.removeItem(STORAGE_KEY);
+        setHasLocalSavedData(false);
+        setErrorBanner("Saved local draft had an invalid format and was safely cleared.");
+        return;
+      }
+      const snap = parsed.data;
+      setEngineMode(snap.engineMode);
+      setSources(snap.sources);
+      setActiveSourceId(snap.sources[0]?.id ?? "src_orig");
+      setInputText(snap.sources[0]?.text ?? "");
+      setRecords(ensureUniqueRecordIds(snap.records));
+      setResolutions(snap.resolutions);
+      setCompletedChecklistIds(snap.completedChecklistIds);
+      setEditedBriefText(snap.editedBriefText);
+      setIsBriefManuallyEdited(snap.isBriefManuallyEdited);
+      lastAutoBriefRef.current = snap.editedBriefText;
+      setHasBriefConflict(false);
+      setAcceptanceConditions(snap.acceptanceConditions);
+      setSaveLocallyOptIn(true);
+      setScreen("workbench");
+      showToast("Restored validated local draft");
+    } catch {
+      setErrorBanner("Could not restore saved draft.");
+    }
+  };
 
   const handleDeleteLocalData = () => {
     try {
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("briefready_workspace_v1");
     } catch {
       // Ignore
     }
@@ -134,30 +222,69 @@ export default function App() {
     showToast("Local workspace data deleted");
   };
 
+  const originalSourceText = sources[0]?.text ?? inputText;
+
   // Derived deterministic artifacts (zero LLM calls)
-  const radar = useMemo(() => runVaguenessRadar(inputText), [inputText]);
-  const scenarios = useMemo(() => generateScenarios(inputText), [inputText]);
-  const graph = useMemo(
-    () => buildDefaultProjectGraph(records, inputText),
-    [records, inputText]
+  const radar = useMemo(() => runVaguenessRadar(originalSourceText), [originalSourceText]);
+  const scenarios = useMemo(
+    () => generateScenarios(originalSourceText, aiExtraction?.hypothetical_branches),
+    [originalSourceText, aiExtraction]
   );
+  const graph = useMemo(
+    () =>
+      buildDefaultProjectGraph(records, originalSourceText, {
+        aiExtraction,
+        resolutions,
+      }),
+    [records, originalSourceText, aiExtraction, resolutions]
+  );
+  const resolvedDecisionIdSet = useMemo(() => {
+    const ids = new Set<string>(Object.keys(resolutions));
+    for (const n of graph.nodes.values()) {
+      if (n.resolved) ids.add(n.id);
+    }
+    return ids;
+  }, [graph, resolutions]);
+
   const ranker = useMemo(
-    () => recomputeWithResolved(graph, resolvedDecisionIds),
-    [graph, resolvedDecisionIds]
+    () => recomputeWithResolved(graph, resolvedDecisionIdSet),
+    [graph, resolvedDecisionIdSet]
   );
   const readiness = useMemo(
-    () => computeReadiness(records, ranker.active),
-    [records, ranker.active]
-  );
-  const compiled = useMemo(
-    () => compileBrief(inputText, records, ranker.active),
-    [inputText, records, ranker.active]
+    () =>
+      computeReadiness(records, ranker.active, {
+        suppressedQuestions: ranker.suppressed,
+        resolutions,
+        nodes: Array.from(graph.nodes.values()),
+      }),
+    [records, ranker.active, ranker.suppressed, resolutions, graph]
   );
 
-  // Keep editable brief textarea synced when compiled brief updates
+  // Sync DoD acceptance conditions cleanly whenever records update
   useEffect(() => {
-    setEditedBriefText(compiled.briefText);
-  }, [compiled.briefText]);
+    setAcceptanceConditions((prev) => compileAcceptanceConditions(records, prev));
+  }, [records]);
+
+  const compiled = useMemo(
+    () =>
+      compileBrief(originalSourceText, records, ranker.active, {
+        acceptanceConditions,
+        completedChecklistIds,
+      }),
+    [originalSourceText, records, ranker.active, acceptanceConditions, completedChecklistIds]
+  );
+
+  // Conflict-aware brief preservation
+  useEffect(() => {
+    if (compiled.briefText === lastAutoBriefRef.current) return;
+    if (!isBriefManuallyEdited) {
+      setEditedBriefText(compiled.briefText);
+      lastAutoBriefRef.current = compiled.briefText;
+      setHasBriefConflict(false);
+    } else {
+      setHasBriefConflict(true);
+    }
+  }, [compiled.briefText, isBriefManuallyEdited]);
 
   // Keyboard shortcuts 1-4 for tabs
   useEffect(() => {
@@ -180,28 +307,46 @@ export default function App() {
       rawText: string,
       candidates: RequirementRecord[],
       mode: "hybrid" | "offline_fallback",
-      injectHallucination: boolean
+      injectHallucination: boolean,
+      llmMeta?: LlmExtractionResult | null,
+      ambiguityList: AmbiguityCandidate[] = []
     ) => {
       const combinedCandidates = injectHallucination
         ? [
             ...candidates,
             {
               ...SIMULATED_HALLUCINATION_RECORD,
+              source_id: "src_orig",
               offsets: null,
               provenance: "client_quote" as const,
             },
           ]
         : candidates;
 
-      const gate = runGates(combinedCandidates, rawText);
+      const gate = runGates(combinedCandidates, rawText, "src_orig");
+      const origSrc: SourceMessage = {
+        id: "src_orig",
+        kind: "original",
+        label: "Original Request",
+        text: rawText,
+        receivedAt: new Date().toISOString(),
+      };
+      setSources([origSrc]);
+      setActiveSourceId("src_orig");
       setBaseCandidates(candidates);
+      setAiExtraction(llmMeta ?? null);
+      setAmbiguities(ambiguityList);
       setRecords(gate.accepted);
       setQuarantined(gate.quarantined);
       setEngineMode(mode);
-      setResolvedDecisionIds(new Set());
+      setResolutions({});
       setProposedPatches([]);
       setReplyDraft("");
-      setCheckedChecklistIds({});
+      setCompletedChecklistIds({});
+      setAcceptanceConditions(compileAcceptanceConditions(gate.accepted));
+      setIsBriefManuallyEdited(false);
+      setHasBriefConflict(false);
+      lastAutoBriefRef.current = "";
       setLastDeletedRecord(null);
       setSelectedRecordId(gate.accepted[0]?.id ?? null);
       setActiveTab("evidence");
@@ -219,15 +364,30 @@ export default function App() {
       if (injectedLlm) {
         const cands: RequirementRecord[] = injectedLlm.records.map((r) => ({
           ...r,
+          source_id: "src_orig",
           offsets: null,
           provenance: "client_quote",
         }));
-        applyPipelineCandidates(raw, cands, "hybrid", simulateHallucination);
+        applyPipelineCandidates(
+          raw,
+          cands,
+          "hybrid",
+          simulateHallucination,
+          injectedLlm,
+          injectedLlm.ambiguity_candidates
+        );
         return;
       }
 
       const fb = extractFallback(raw);
-      applyPipelineCandidates(raw, fb.records, "offline_fallback", simulateHallucination);
+      applyPipelineCandidates(
+        raw,
+        fb.records,
+        "offline_fallback",
+        simulateHallucination,
+        null,
+        fb.ambiguity_candidates
+      );
     },
     [inputText, applyPipelineCandidates, simulateHallucination]
   );
@@ -241,6 +401,7 @@ export default function App() {
         return;
       }
 
+      const reqSeq = ++analysisSeqRef.current;
       setErrorBanner(null);
       setIsAnalyzing(true);
       setProgressLabel("Running local Vagueness Radar...");
@@ -260,6 +421,8 @@ export default function App() {
           body: JSON.stringify({ text: pii.maskedText }),
         });
 
+        if (reqSeq !== analysisSeqRef.current) return;
+
         if (!res.ok) {
           throw new Error(`API status ${res.status}`);
         }
@@ -269,6 +432,8 @@ export default function App() {
           reason?: string;
           data?: LlmExtractionResult;
         };
+
+        if (reqSeq !== analysisSeqRef.current) return;
 
         if (json.fallback || !json.data) {
           setProgressLabel("Switching to offline deterministic engine...");
@@ -291,14 +456,23 @@ export default function App() {
         setProgressLabel("Running deterministic Evidence Gates...");
         const restoredCandidates: RequirementRecord[] = valid.data.records.map((r) => ({
           ...r,
+          source_id: "src_orig",
           statement: restorePiiTokens(r.statement, pii.redactions),
           source_quote: r.source_quote ? restorePiiTokens(r.source_quote, pii.redactions) : null,
           offsets: null,
           provenance: "client_quote",
         }));
 
-        applyPipelineCandidates(raw, restoredCandidates, "hybrid", simulateHallucination);
+        applyPipelineCandidates(
+          raw,
+          restoredCandidates,
+          "hybrid",
+          simulateHallucination,
+          valid.data,
+          valid.data.ambiguity_candidates
+        );
       } catch (err) {
+        if (reqSeq !== analysisSeqRef.current) return;
         const aborted = err instanceof DOMException && err.name === "AbortError";
         runLocalOnly(raw);
         setErrorBanner(
@@ -308,8 +482,10 @@ export default function App() {
         );
       } finally {
         clearTimeout(timeoutId);
-        abortRef.current = null;
-        setIsAnalyzing(false);
+        if (reqSeq === analysisSeqRef.current) {
+          abortRef.current = null;
+          setIsAnalyzing(false);
+        }
       }
     },
     [inputText, maskPii, runLocalOnly, applyPipelineCandidates, simulateHallucination]
@@ -324,12 +500,13 @@ export default function App() {
             ...baseCandidates,
             {
               ...SIMULATED_HALLUCINATION_RECORD,
+              source_id: "src_orig",
               offsets: null,
               provenance: "client_quote" as const,
             },
           ]
         : baseCandidates;
-      const gate = runGates(combined, inputText);
+      const gate = runGates(combined, originalSourceText, "src_orig");
       setQuarantined(gate.quarantined);
       showToast(
         val
@@ -360,28 +537,70 @@ export default function App() {
   };
 
   const handleSelectRecordFromAudit = (id: string) => {
+    const rec = records.find((r) => r.id === id);
+    if (rec) {
+      const targetSrc =
+        rec.offsets && !rec.stale_evidence
+          ? rec.source_id ?? "src_orig"
+          : rec.reply_source_id ?? rec.source_id ?? "src_orig";
+      if (sources.some((s) => s.id === targetSrc)) {
+        setActiveSourceId(targetSrc);
+      }
+    }
     setSelectedRecordId(id);
     setPulsedSpanId(id);
     setTimeout(() => setPulsedSpanId(null), 2200);
-    document.getElementById(`paper-span-${id}`)?.scrollIntoView({
-      behavior: "smooth",
-      block: "nearest",
-    });
+    setTimeout(() => {
+      document.getElementById(`paper-span-${id}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }, 40);
   };
 
+  const reopenAffectedDecisions = useCallback(
+    (changedRec: RequirementRecord) => {
+      const affected = findAffectedDecisionIds(changedRec, Array.from(graph.nodes.values()));
+      const activeToReopen = affected.filter((id) => Boolean(resolutions[id]));
+      if (activeToReopen.length > 0) {
+        setResolutions((prev) => {
+          const next = { ...prev };
+          for (const dId of activeToReopen) delete next[dId];
+          return next;
+        });
+        return activeToReopen.length;
+      }
+      return 0;
+    },
+    [graph, resolutions]
+  );
+
   const handleConfirmRecord = (id: string) => {
+    const rec = records.find((r) => r.id === id);
     setRecords((prev) => prev.map((r) => (r.id === id ? confirmRecord(r) : r)));
-    showToast("Requirement confirmed");
+    if (rec && (rec.user_edited || rec.provenance === "builder_proposed" || !rec.evidence_valid)) {
+      showToast("Marked Builder-Approved [Awaiting Client] — not client-confirmed");
+    } else {
+      showToast("Requirement confirmed with verified client evidence");
+    }
   };
 
   const handleHoldRecord = (id: string) => {
+    const rec = records.find((r) => r.id === id);
     setRecords((prev) => prev.map((r) => (r.id === id ? holdRecord(r) : r)));
+    if (rec) reopenAffectedDecisions(rec);
     showToast("Requirement placed on hold [TBC]");
   };
 
   const handleEditRecord = (id: string, statement: string) => {
+    const rec = records.find((r) => r.id === id);
     setRecords((prev) => prev.map((r) => (r.id === id ? editRecord(r, { statement }) : r)));
-    showToast("Requirement edited (tagged User-edited)");
+    const reopened = rec ? reopenAffectedDecisions(rec) : 0;
+    showToast(
+      reopened > 0
+        ? `Edited (evidence invalidated, ${reopened} linked decision(s) reopened)`
+        : "Requirement edited — prior quote invalidated until re-verified"
+    );
   };
 
   const handleResolveSimulatorChoice = (
@@ -392,7 +611,7 @@ export default function App() {
       const proposed = proposeFromScenarioChoice(scenario, choice);
       setRecords((prev) => {
         const filtered = prev.filter((r) => r.id !== proposed.id);
-        return [...filtered, proposed];
+        return ensureUniqueRecordIds([...filtered, proposed]);
       });
       showToast(`Proposed Option ${choice} queued [Unconfirmed] — not added to Confirmed brief`);
     } else {
@@ -401,17 +620,24 @@ export default function App() {
     setActiveTab("questions");
   };
 
-  const handleToggleResolveDecision = (decisionId: string) => {
-    setResolvedDecisionIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(decisionId)) next.delete(decisionId);
-      else next.add(decisionId);
+  const handleSaveDecisionResolution = (resolution: DecisionResolution) => {
+    setResolutions((prev) => ({ ...prev, [resolution.decisionId]: resolution }));
+    showToast(`Decision ${resolution.decisionId} recorded (${resolution.kind.replace(/_/g, " ")})`);
+  };
+
+  const handleReopenDecision = (decisionId: string) => {
+    setResolutions((prev) => {
+      const next = { ...prev };
+      delete next[decisionId];
       return next;
     });
+    showToast(`Reopened decision ${decisionId}`);
   };
 
   const handleGeneratePatchProposals = () => {
-    const proposals = proposeClientReplyPatches(records, ranker.active, replyDraft);
+    const replyNum = sources.filter((s) => s.kind === "client_reply").length + 1;
+    const replySourceId = `src_reply_${replyNum}`;
+    const proposals = proposeClientReplyPatches(records, ranker.active, replyDraft, replySourceId);
     setProposedPatches(proposals);
     if (proposals.length === 0) {
       showToast("No matching answers detected in reply (try e.g. '5 pages, Dec 20, Option A')");
@@ -423,20 +649,47 @@ export default function App() {
   const handleApprovePatch = (patchId: string) => {
     const target = proposedPatches.find((p) => p.patchId === patchId);
     if (!target) return;
+
+    // Ensure reply message exists in canonical sources list
+    if (replyDraft.trim()) {
+      setSources((prev) => {
+        if (prev.some((s) => s.id === target.replySourceId)) return prev;
+        const replyIndex = prev.filter((s) => s.kind === "client_reply").length + 1;
+        return [
+          ...prev,
+          {
+            id: target.replySourceId,
+            kind: "client_reply",
+            label: `Client Reply #${replyIndex}`,
+            text: replyDraft.trim(),
+            receivedAt: new Date().toISOString(),
+          },
+        ];
+      });
+    }
+
     const approvedOne: ProposedPatch = { ...target, decisionState: "approved" };
     const result = applyApprovedPatches(records, [approvedOne]);
     setRecords(result.updatedRecords);
     if (result.resolvedDecisionIds.length > 0) {
-      setResolvedDecisionIds((prev) => {
-        const next = new Set(prev);
-        result.resolvedDecisionIds.forEach((id) => next.add(id));
+      setResolutions((prev) => {
+        const next = { ...prev };
+        for (const dId of result.resolvedDecisionIds) {
+          next[dId] = {
+            decisionId: dId,
+            kind: "client_answer",
+            answerText: target.replyQuote,
+            sourceId: target.replySourceId,
+            resolvedAt: new Date().toISOString(),
+          };
+        }
         return next;
       });
     }
     setProposedPatches((prev) =>
       prev.map((p) => (p.patchId === patchId ? { ...p, decisionState: "approved" } : p))
     );
-    showToast("Change approved & applied (v2)");
+    showToast("Reply change approved & anchored to reply source");
   };
 
   const handleRejectPatch = (patchId: string) => {
@@ -452,7 +705,7 @@ export default function App() {
       category,
       statement,
     });
-    setRecords((prev) => [...prev, rec]);
+    setRecords((prev) => ensureUniqueRecordIds([...prev, rec]));
     showToast("Added as Builder-Proposed [Unconfirmed]");
   };
 
@@ -461,13 +714,46 @@ export default function App() {
     if (!target) return;
     setLastDeletedRecord(target);
     setRecords((prev) => prev.filter((r) => r.id !== id));
+    reopenAffectedDecisions(target);
   };
 
   const handleUndoDelete = () => {
     if (!lastDeletedRecord) return;
-    setRecords((prev) => [...prev, lastDeletedRecord]);
+    setRecords((prev) => ensureUniqueRecordIds([...prev, lastDeletedRecord]));
     setLastDeletedRecord(null);
     showToast("Requirement restored");
+  };
+
+  const handleApproveDoD = (id: string) => {
+    setAcceptanceConditions((prev) =>
+      prev.map((ac) => (ac.id === id ? { ...ac, status: "approved", needsReview: false } : ac))
+    );
+    showToast("Acceptance condition approved into brief");
+  };
+
+  const handleRejectDoD = (id: string) => {
+    setAcceptanceConditions((prev) =>
+      prev.map((ac) => (ac.id === id ? { ...ac, status: "rejected", needsReview: false } : ac))
+    );
+    showToast("Acceptance condition rejected");
+  };
+
+  const handleEditDoD = (id: string, given: string, when: string, thenText: string) => {
+    setAcceptanceConditions((prev) =>
+      prev.map((ac) =>
+        ac.id === id
+          ? {
+              ...ac,
+              given,
+              when,
+              then: thenText,
+              needsReview: false,
+              editedByUser: true,
+            }
+          : ac
+      )
+    );
+    showToast("Acceptance condition updated");
   };
 
   const handleCopyText = async (content: string, label: string) => {
@@ -481,12 +767,28 @@ export default function App() {
 
   const handleClearWorkspace = () => {
     setInputText("");
+    setSources([
+      {
+        id: "src_orig",
+        kind: "original",
+        label: "Original Request",
+        text: "",
+        receivedAt: "",
+      },
+    ]);
+    setActiveSourceId("src_orig");
     setBaseCandidates([]);
+    setAiExtraction(null);
+    setAmbiguities([]);
     setRecords([]);
     setQuarantined([]);
-    setResolvedDecisionIds(new Set());
+    setResolutions({});
     setProposedPatches([]);
     setReplyDraft("");
+    setAcceptanceConditions([]);
+    setCompletedChecklistIds({});
+    setIsBriefManuallyEdited(false);
+    setHasBriefConflict(false);
     setErrorBanner(null);
     setConfirmStartOver(false);
     setScreen("intake");
@@ -494,7 +796,7 @@ export default function App() {
   };
 
   const openDecisionsCount = Array.from(graph.nodes.values()).filter(
-    (n) => !n.resolved && !resolvedDecisionIds.has(n.id)
+    (n) => !n.resolved && !resolutions[n.id]
   ).length;
 
   return (
@@ -503,7 +805,7 @@ export default function App() {
       <div aria-live="polite" className="fixed bottom-16 sm:bottom-5 right-4 z-50 no-print">
         {toastMsg && (
           <div
-            className="px-4 py-2.5 rounded-md shadow-lg border text-xs font-semibold flex items-center gap-2"
+            className="px-4 py-2.5 rounded-xl shadow-lg border text-xs font-semibold flex items-center gap-2 animate-fade-up"
             style={{
               backgroundColor: "var(--ink)",
               color: "var(--paper-bg)",
@@ -516,22 +818,68 @@ export default function App() {
         )}
       </div>
 
-      {/* Drawers & Modals */}
-      <GateReceiptDrawer
-        open={gateDrawerOpen}
-        onClose={() => setGateDrawerOpen(false)}
-        quarantined={quarantined}
-        simulateHallucination={simulateHallucination}
-        onToggleSimulateHallucination={handleToggleHallucination}
-      />
-      <BreakMePanel
-        open={breakMeOpen}
-        onClose={() => setBreakMeOpen(false)}
-        onRunPreset={handleRunBreakMePreset}
-      />
+      {/* Lazy-Loaded Drawers & Modals */}
+      <Suspense fallback={null}>
+        {gateDrawerOpen && (
+          <GateReceiptDrawer
+            open={gateDrawerOpen}
+            onClose={() => setGateDrawerOpen(false)}
+            quarantined={quarantined}
+            simulateHallucination={simulateHallucination}
+            onToggleSimulateHallucination={handleToggleHallucination}
+          />
+        )}
+        {breakMeOpen && (
+          <BreakMePanel
+            open={breakMeOpen}
+            onClose={() => setBreakMeOpen(false)}
+            onRunPreset={handleRunBreakMePreset}
+          />
+        )}
+      </Suspense>
 
       {screen === "intake" ? (
         <main className="flex-1">
+          <div className="no-print max-w-5xl mx-auto px-4 pt-4 flex flex-wrap items-center justify-end gap-2">
+            {hasLocalSavedData && (
+              <button
+                type="button"
+                onClick={handleRestoreLocalDraft}
+                className="touch-target interactive-chip px-3 py-1.5 rounded-full text-xs font-semibold border flex items-center gap-1.5"
+                style={{
+                  backgroundColor: "var(--teal-soft)",
+                  borderColor: "var(--teal)",
+                  color: "var(--teal)",
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Restore saved draft</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+              className="touch-target interactive-chip px-3 py-1.5 rounded-full text-xs font-medium border flex items-center gap-1.5"
+              style={{
+                backgroundColor: "var(--paper-elevated)",
+                borderColor: "var(--rule)",
+                color: "var(--ink-secondary)",
+              }}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+            >
+              {theme === "light" ? (
+                <>
+                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Dark theme</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Light theme</span>
+                </>
+              )}
+            </button>
+          </div>
           <Screen0Intake
             text={inputText}
             onChangeText={setInputText}
@@ -541,7 +889,11 @@ export default function App() {
             progressLabel={progressLabel}
             errorBanner={errorBanner}
             onDismissError={() => setErrorBanner(null)}
-            onCancelAnalyze={() => abortRef.current?.abort()}
+            onCancelAnalyze={() => {
+              analysisSeqRef.current += 1;
+              abortRef.current?.abort();
+              setIsAnalyzing(false);
+            }}
             onRunOnline={runOnlineAnalysis}
             onRunLocalOnly={(txt) => runLocalOnly(txt)}
             onOpenBreakMe={() => setBreakMeOpen(true)}
@@ -553,20 +905,21 @@ export default function App() {
         <>
           {/* Workbench Top Header + Decision Debt Meter */}
           <header
-            className="no-print border-b sticky top-0 z-30"
+            className="no-print border-b sticky top-0 z-30 backdrop-blur-md"
             style={{
-              backgroundColor: "var(--paper-bg)",
-              borderColor: "var(--rule-strong)",
+              backgroundColor:
+                theme === "light" ? "rgba(255, 255, 255, 0.88)" : "rgba(23, 28, 38, 0.88)",
+              borderColor: "var(--rule)",
             }}
           >
-            <div className="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 space-y-2">
+            <div className="max-w-7xl mx-auto px-3 sm:px-5 py-2.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-serif-paper text-lg font-bold tracking-tight">
                     BriefReady
                   </span>
                   <span
-                    className="text-[11px] font-mono-code px-2 py-0.5 rounded border font-semibold"
+                    className="text-[11px] font-mono-code px-2.5 py-0.5 rounded-full border font-semibold"
                     style={{
                       backgroundColor:
                         engineMode === "hybrid" ? "var(--teal-soft)" : "var(--paper-subtle)",
@@ -584,7 +937,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setGateDrawerOpen(true)}
-                    className="touch-target px-2.5 py-1.5 rounded text-xs font-semibold border flex items-center gap-1.5"
+                    className="touch-target interactive-chip px-2.5 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5"
                     style={{
                       backgroundColor:
                         quarantined.length > 0
@@ -592,8 +945,7 @@ export default function App() {
                           : "var(--paper-elevated)",
                       borderColor:
                         quarantined.length > 0 ? "var(--vermilion)" : "var(--rule-strong)",
-                      color:
-                        quarantined.length > 0 ? "var(--vermilion)" : "var(--ink)",
+                      color: quarantined.length > 0 ? "var(--vermilion)" : "var(--ink)",
                     }}
                   >
                     <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
@@ -612,7 +964,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setBreakMeOpen(true)}
-                    className="touch-target px-2.5 py-1.5 rounded text-xs font-semibold border"
+                    className="touch-target interactive-chip px-2.5 py-1.5 rounded-lg text-xs font-semibold border"
                     style={{
                       backgroundColor: "var(--paper-elevated)",
                       borderColor: "var(--vermilion)",
@@ -620,6 +972,25 @@ export default function App() {
                     }}
                   >
                     Break Me
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+                    className="touch-target interactive-chip px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1"
+                    style={{
+                      backgroundColor: "var(--paper-elevated)",
+                      borderColor: "var(--rule)",
+                      color: "var(--ink-secondary)",
+                    }}
+                    aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+                    title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+                  >
+                    {theme === "light" ? (
+                      <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
                   </button>
 
                   <label className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 text-[11px] cursor-pointer">
@@ -636,7 +1007,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleDeleteLocalData}
-                      className="touch-target px-2 py-1.5 rounded text-xs border flex items-center gap-1"
+                      className="touch-target px-2 py-1.5 rounded-lg text-xs border flex items-center gap-1"
                       style={{ borderColor: "var(--rule)", color: "var(--ink-muted)" }}
                       title="Delete local data"
                     >
@@ -648,7 +1019,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleClearWorkspace}
-                    className="touch-target px-2.5 py-1.5 rounded text-xs border"
+                    className="touch-target px-2.5 py-1.5 rounded-lg text-xs border"
                     style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
                   >
                     Clear workspace
@@ -659,7 +1030,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleClearWorkspace}
-                        className="touch-target px-2.5 py-1.5 rounded text-xs font-semibold text-white"
+                        className="touch-target px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white"
                         style={{ backgroundColor: "var(--vermilion)" }}
                       >
                         Confirm start over
@@ -667,7 +1038,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setConfirmStartOver(false)}
-                        className="touch-target px-2 py-1.5 rounded text-xs border"
+                        className="touch-target px-2 py-1.5 rounded-lg text-xs border"
                         style={{ borderColor: "var(--rule-strong)" }}
                       >
                         Cancel
@@ -677,7 +1048,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setConfirmStartOver(true)}
-                      className="touch-target px-2.5 py-1.5 rounded text-xs font-medium border flex items-center gap-1"
+                      className="touch-target px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1"
                       style={{ borderColor: "var(--rule-strong)", color: "var(--ink)" }}
                     >
                       <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -689,15 +1060,18 @@ export default function App() {
 
               {/* Decision Debt Meter */}
               <div
-                className="p-2.5 rounded border flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                 style={{
-                  backgroundColor: "var(--paper-elevated)",
+                  backgroundColor: "var(--paper-subtle)",
                   borderColor: "var(--rule)",
                 }}
               >
                 <div className="flex items-center gap-3 flex-1 min-w-0">
                   <div className="shrink-0">
-                    <div className="text-[10px] font-mono-code uppercase font-bold" style={{ color: "var(--ink-muted)" }}>
+                    <div
+                      className="text-[10px] font-mono-code uppercase font-bold tracking-wider"
+                      style={{ color: "var(--ink-muted)" }}
+                    >
                       Decision Debt Meter (Heuristic)
                     </div>
                     <div className="text-sm font-mono-code font-bold">
@@ -707,7 +1081,7 @@ export default function App() {
                   <div
                     className="flex-1 h-2.5 rounded-full overflow-hidden border"
                     style={{
-                      backgroundColor: "var(--paper-subtle)",
+                      backgroundColor: "var(--paper-elevated)",
                       borderColor: "var(--rule)",
                     }}
                     role="progressbar"
@@ -717,16 +1091,34 @@ export default function App() {
                     aria-label="Heuristic scope readiness percentage"
                   >
                     <div
-                      className="h-full transition-all duration-500"
+                      className="h-full rounded-full transition-all duration-500 ease-out"
                       style={{
                         width: `${readiness.score}%`,
-                        backgroundColor:
-                          readiness.unresolvedP0Count > 0 ? "var(--vermilion)" : "var(--teal)",
+                        background:
+                          readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
+                            ? "linear-gradient(90deg, #DC2626 0%, #F59E0B 100%)"
+                            : "linear-gradient(90deg, #0D9488 0%, #10B981 100%)",
                       }}
                     />
                   </div>
                 </div>
-                <div className="text-[11px] font-mono-code shrink-0" style={{ color: "var(--ink-secondary)" }}>
+                <div
+                  className="text-[11px] font-mono-code font-semibold px-2.5 py-1 rounded-full border shrink-0"
+                  style={{
+                    backgroundColor:
+                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
+                        ? "var(--vermilion-soft)"
+                        : "var(--teal-soft)",
+                    borderColor:
+                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
+                        ? "var(--vermilion)"
+                        : "var(--teal)",
+                    color:
+                      readiness.unresolvedP0Count > 0 || readiness.unresolvedConflictCount > 0
+                        ? "var(--vermilion)"
+                        : "var(--teal)",
+                  }}
+                >
                   {readiness.label}
                 </div>
               </div>
@@ -734,7 +1126,7 @@ export default function App() {
               {errorBanner && (
                 <div
                   role="alert"
-                  className="p-2.5 rounded border flex items-center justify-between gap-2 text-xs"
+                  className="p-2.5 rounded-lg border flex items-center justify-between gap-2 text-xs"
                   style={{
                     backgroundColor: "var(--vermilion-soft)",
                     borderColor: "var(--vermilion)",
@@ -757,7 +1149,7 @@ export default function App() {
 
               {/* Mobile Segmented Control (< lg) */}
               <div
-                className="lg:hidden grid grid-cols-2 rounded border p-0.5"
+                className="lg:hidden grid grid-cols-2 rounded-lg border p-0.5"
                 style={{
                   backgroundColor: "var(--paper-subtle)",
                   borderColor: "var(--rule-strong)",
@@ -801,9 +1193,12 @@ export default function App() {
                 } no-print`}
               >
                 <PaperDocumentPane
-                  originalText={inputText}
+                  sources={sources}
+                  activeSourceId={activeSourceId}
+                  onChangeActiveSourceId={setActiveSourceId}
                   records={records}
                   radar={radar}
+                  ambiguities={ambiguities}
                   selectedRecordId={selectedRecordId}
                   pulsedSpanId={pulsedSpanId}
                   onSelectRecord={handleSelectRecordFromPaper}
@@ -818,8 +1213,8 @@ export default function App() {
               >
                 {/* Horizontally Scrollable 4-Tab Bar with Keyboard Hints 1-4 */}
                 <nav
-                  className="no-print flex items-center gap-1.5 overflow-x-auto pb-2 mb-3 border-b"
-                  style={{ borderColor: "var(--rule-strong)" }}
+                  className="no-print flex items-center gap-2 overflow-x-auto pb-2.5 mb-3.5 border-b"
+                  style={{ borderColor: "var(--rule)" }}
                   aria-label="Workbench sections"
                 >
                   {[
@@ -834,11 +1229,11 @@ export default function App() {
                         key={id}
                         type="button"
                         onClick={() => setActiveTab(id)}
-                        className="touch-target shrink-0 px-3.5 py-2 rounded-md text-xs font-semibold border flex items-center gap-1.5"
+                        className="touch-target interactive-chip shrink-0 px-3.5 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5"
                         style={{
                           backgroundColor: active ? "var(--ink)" : "var(--paper-elevated)",
-                          color: active ? "var(--paper-bg)" : "var(--ink)",
-                          borderColor: active ? "var(--ink)" : "var(--rule-strong)",
+                          color: active ? "var(--paper-elevated)" : "var(--ink)",
+                          borderColor: active ? "var(--ink)" : "var(--rule)",
                         }}
                       >
                         <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -847,7 +1242,7 @@ export default function App() {
                           <span className="font-mono-code text-[10px] opacity-80">({count})</span>
                         )}
                         <kbd
-                          className="ml-1 text-[10px] font-mono-code px-1 rounded border opacity-75"
+                          className="ml-1 text-[10px] font-mono-code px-1.5 py-0.2 rounded border opacity-75"
                           style={{ borderColor: "currentColor" }}
                         >
                           {key}
@@ -857,63 +1252,88 @@ export default function App() {
                   })}
                 </nav>
 
-                {activeTab === "evidence" && (
-                  <EvidenceTab
-                    records={records}
-                    quarantined={quarantined}
-                    selectedRecordId={selectedRecordId}
-                    onSelectRecord={handleSelectRecordFromAudit}
-                    onConfirmRecord={handleConfirmRecord}
-                    onHoldRecord={handleHoldRecord}
-                    onEditRecord={handleEditRecord}
-                  />
-                )}
+                <div key={activeTab} className="animate-fade-up">
+                  {activeTab === "evidence" && (
+                    <EvidenceTab
+                      records={records}
+                      quarantined={quarantined}
+                      ambiguities={ambiguities}
+                      selectedRecordId={selectedRecordId}
+                      onSelectRecord={handleSelectRecordFromAudit}
+                      onConfirmRecord={handleConfirmRecord}
+                      onHoldRecord={handleHoldRecord}
+                      onEditRecord={handleEditRecord}
+                    />
+                  )}
 
-                {activeTab === "scope" && (
-                  <ScopeLabTab
-                    scenarios={scenarios}
-                    onResolveWithChoice={handleResolveSimulatorChoice}
-                  />
-                )}
+                  {activeTab === "scope" && (
+                    <ScopeLabTab
+                      scenarios={scenarios}
+                      onResolveWithChoice={handleResolveSimulatorChoice}
+                    />
+                  )}
 
-                {activeTab === "questions" && (
-                  <QuestionsTab
-                    graph={graph}
-                    ranker={ranker}
-                    resolvedDecisionIds={resolvedDecisionIds}
-                    onToggleResolveDecision={handleToggleResolveDecision}
-                    questionsByTone={compiled.questionsByTone}
-                    onCopyText={handleCopyText}
-                    replyDraft={replyDraft}
-                    onChangeReplyDraft={setReplyDraft}
-                    proposedPatches={proposedPatches}
-                    onGeneratePatchProposals={handleGeneratePatchProposals}
-                    onApprovePatch={handleApprovePatch}
-                    onRejectPatch={handleRejectPatch}
-                  />
-                )}
+                  {activeTab === "questions" && (
+                    <QuestionsTab
+                      graph={graph}
+                      ranker={ranker}
+                      resolutions={resolutions}
+                      onSaveDecisionResolution={handleSaveDecisionResolution}
+                      onReopenDecision={handleReopenDecision}
+                      questionsByTone={compiled.questionsByTone}
+                      onCopyText={handleCopyText}
+                      replyDraft={replyDraft}
+                      onChangeReplyDraft={setReplyDraft}
+                      proposedPatches={proposedPatches}
+                      onGeneratePatchProposals={handleGeneratePatchProposals}
+                      onApprovePatch={handleApprovePatch}
+                      onRejectPatch={handleRejectPatch}
+                    />
+                  )}
 
-                {activeTab === "brief" && (
-                  <BriefTab
-                    records={records}
-                    compiled={compiled}
-                    editedBriefText={editedBriefText}
-                    onChangeEditedBriefText={setEditedBriefText}
-                    checkedChecklistIds={checkedChecklistIds}
-                    onToggleChecklistItem={(id) =>
-                      setCheckedChecklistIds((prev) => ({
-                        ...prev,
-                        [id]: !(prev[id] ?? false),
-                      }))
-                    }
-                    onUpdateRecordStatement={handleEditRecord}
-                    onAddManualRequirement={handleAddManualRequirement}
-                    onRemoveRequirement={handleRemoveRequirement}
-                    lastDeletedRecord={lastDeletedRecord}
-                    onUndoDelete={handleUndoDelete}
-                    onCopyText={handleCopyText}
-                  />
-                )}
+                  {activeTab === "brief" && (
+                    <BriefTab
+                      records={records}
+                      compiled={compiled}
+                      editedBriefText={editedBriefText}
+                      onChangeEditedBriefText={(val) => {
+                        setEditedBriefText(val);
+                        setIsBriefManuallyEdited(true);
+                      }}
+                      hasBriefConflict={hasBriefConflict}
+                      onResolveBriefConflict={(action) => {
+                        if (action === "regenerate") {
+                          setEditedBriefText(compiled.briefText);
+                          lastAutoBriefRef.current = compiled.briefText;
+                          setIsBriefManuallyEdited(false);
+                          setHasBriefConflict(false);
+                          showToast("Regenerated brief from updated scope");
+                        } else {
+                          lastAutoBriefRef.current = compiled.briefText;
+                          setHasBriefConflict(false);
+                          showToast("Preserved your manual brief edits");
+                        }
+                      }}
+                      completedChecklistIds={completedChecklistIds}
+                      onToggleChecklistItem={(id) =>
+                        setCompletedChecklistIds((prev) => ({
+                          ...prev,
+                          [id]: !(prev[id] ?? false),
+                        }))
+                      }
+                      acceptanceConditions={acceptanceConditions}
+                      onApproveDoD={handleApproveDoD}
+                      onRejectDoD={handleRejectDoD}
+                      onEditDoD={handleEditDoD}
+                      onUpdateRecordStatement={handleEditRecord}
+                      onAddManualRequirement={handleAddManualRequirement}
+                      onRemoveRequirement={handleRemoveRequirement}
+                      lastDeletedRecord={lastDeletedRecord}
+                      onUndoDelete={handleUndoDelete}
+                      onCopyText={handleCopyText}
+                    />
+                  )}
+                </div>
               </div>
             </div>
           </main>
@@ -929,7 +1349,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleCopyText(editedBriefText, "Brief")}
-              className="touch-target flex-1 py-2 rounded text-xs font-semibold text-white flex items-center justify-center gap-1"
+              className="touch-target flex-1 py-2 rounded-lg text-xs font-semibold text-white flex items-center justify-center gap-1"
               style={{ backgroundColor: "var(--teal)" }}
             >
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
@@ -938,7 +1358,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleCopyText(compiled.questionsByTone.whatsapp, "Ping")}
-              className="touch-target flex-1 py-2 rounded text-xs font-semibold border flex items-center justify-center gap-1"
+              className="touch-target flex-1 py-2 rounded-lg text-xs font-semibold border flex items-center justify-center gap-1"
               style={{
                 backgroundColor: "var(--paper-elevated)",
                 borderColor: "var(--rule-strong)",

@@ -93,8 +93,8 @@ export function extractFallback(originalText: string): {
     });
   }
 
-  // 3. Explicit negations / exclusions ("no login required", "no payment gateway", "no payments")
-  const negRegex = /\b(no\s+(?:login|payments?|payment\s+gateway|accounts?|auth|authentication|admin)(?:\s+required)?|without\s+(?:login|payments?))\b/gi;
+  // 3. Explicit negations / exclusions ("no login required", "no payment gateway needed", "without login")
+  const negRegex = /\b(no\s+(?:login|payment\s+gateway|payments?|accounts?|auth|authentication|admin|blog|chatbot|analytics)(?:\s+(?:required|needed))?|without\s+(?:login|payment\s+gateway|payments?))\b/gi;
   let nm: RegExpExecArray | null;
   while ((nm = negRegex.exec(text)) !== null) {
     const q = nm[0];

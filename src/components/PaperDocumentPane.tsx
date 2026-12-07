@@ -1,11 +1,15 @@
 import { MessageSquareQuote } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { RadarReport, RequirementRecord } from "../engine/types";
+import { runVaguenessRadar } from "../engine/radar";
+import type { AmbiguityCandidate, RadarReport, RequirementRecord, SourceMessage } from "../engine/types";
 
 interface PaperDocumentPaneProps {
-  originalText: string;
+  sources: SourceMessage[];
+  activeSourceId: string;
+  onChangeActiveSourceId: (sourceId: string) => void;
   records: RequirementRecord[];
   radar: RadarReport;
+  ambiguities?: AmbiguityCandidate[];
   selectedRecordId: string | null;
   pulsedSpanId: string | null;
   onSelectRecord: (recordId: string) => void;
@@ -22,14 +26,32 @@ interface TextSegment {
 }
 
 export function PaperDocumentPane({
-  originalText,
+  sources,
+  activeSourceId,
+  onChangeActiveSourceId,
   records,
   radar,
+  ambiguities = [],
   selectedRecordId,
   pulsedSpanId,
   onSelectRecord,
 }: PaperDocumentPaneProps) {
   const [hoveredSeg, setHoveredSeg] = useState<TextSegment | null>(null);
+
+  const activeSource =
+    sources.find((s) => s.id === activeSourceId) ?? sources[0] ?? {
+      id: "src_orig",
+      kind: "original" as const,
+      label: "Original Request",
+      text: "",
+      receivedAt: "",
+    };
+
+  const displayText = activeSource.text;
+  const activeRadar = useMemo(
+    () => (activeSource.id === "src_orig" ? radar : runVaguenessRadar(displayText)),
+    [activeSource.id, radar, displayText]
+  );
 
   const { segments, marginNotes } = useMemo(() => {
     interface SpanCandidate {
@@ -45,9 +67,20 @@ export function PaperDocumentPane({
     const candidates: SpanCandidate[] = [];
 
     for (const r of records) {
-      if (!r.offsets || r.status === "missing") continue;
-      const [start, end] = r.offsets;
-      if (start < 0 || end > originalText.length || start >= end) continue;
+      if (r.status === "missing") continue;
+
+      // Determine whether this record anchors cleanly into the currently selected source message
+      let spanStart = -1;
+      let spanEnd = -1;
+
+      const recSourceId = r.source_id ?? "src_orig";
+      if (recSourceId === activeSource.id && r.offsets && !r.stale_evidence) {
+        [spanStart, spanEnd] = r.offsets;
+      } else if (r.reply_source_id === activeSource.id && r.reply_offsets) {
+        [spanStart, spanEnd] = r.reply_offsets;
+      }
+
+      if (spanStart < 0 || spanEnd > displayText.length || spanStart >= spanEnd) continue;
 
       let kind: TextSegment["kind"] = "unclear";
       let priority = 2;
@@ -61,7 +94,7 @@ export function PaperDocumentPane({
         kind = "tentative";
         priority = 3;
         marginNote = `tentative — ${r.statement}`;
-      } else if (r.status === "confirmed") {
+      } else if (r.status === "confirmed" && r.verified && !r.user_edited) {
         kind = "confirmed";
         priority = 3;
       } else {
@@ -70,17 +103,17 @@ export function PaperDocumentPane({
       }
 
       candidates.push({
-        start,
-        end,
+        start: spanStart,
+        end: spanEnd,
         kind,
         recordId: r.id,
-        label: `${r.status.toUpperCase()} (${r.polarity}) [${start}..${end}]: ${r.statement}`,
+        label: `${r.status.toUpperCase()} (${r.polarity}) [${spanStart}..${spanEnd}]: ${r.statement}`,
         marginNote,
         priority,
       });
     }
 
-    for (const m of radar.matches) {
+    for (const m of activeRadar.matches) {
       candidates.push({
         start: m.offsets[0],
         end: m.offsets[1],
@@ -89,6 +122,23 @@ export function PaperDocumentPane({
         marginNote: `Vague "${m.matchedText}": ${m.reason}`,
         priority: 1,
       });
+    }
+
+    // Also include AI ambiguity candidates anchored strictly in activeSource
+    if (activeSource.id === "src_orig") {
+      for (const amb of ambiguities) {
+        const idx = displayText.indexOf(amb.phrase);
+        if (idx >= 0) {
+          candidates.push({
+            start: idx,
+            end: idx + amb.phrase.length,
+            kind: "unclear",
+            label: `Ambiguity (${amb.category}): ${amb.reason}`,
+            marginNote: `"${amb.phrase}": ${amb.reason}`,
+            priority: 1,
+          });
+        }
+      }
     }
 
     // Resolve non-overlapping spans (higher priority wins, then earlier offset)
@@ -107,14 +157,14 @@ export function PaperDocumentPane({
         built.push({
           start: cursor,
           end: c.start,
-          text: originalText.slice(cursor, c.start),
+          text: displayText.slice(cursor, c.start),
           kind: "plain",
         });
       }
       built.push({
         start: c.start,
         end: c.end,
-        text: originalText.slice(c.start, c.end),
+        text: displayText.slice(c.start, c.end),
         kind: c.kind,
         recordId: c.recordId,
         label: c.label,
@@ -122,18 +172,18 @@ export function PaperDocumentPane({
       });
       cursor = c.end;
     }
-    if (cursor < originalText.length) {
+    if (cursor < displayText.length) {
       built.push({
         start: cursor,
-        end: originalText.length,
-        text: originalText.slice(cursor),
+        end: displayText.length,
+        text: displayText.slice(cursor),
         kind: "plain",
       });
     }
 
     const notes = chosen.map((c, idx) => ({
       id: c.recordId ?? `radar_${idx}`,
-      quote: originalText.slice(c.start, c.end),
+      quote: displayText.slice(c.start, c.end),
       kind: c.kind,
       note: c.marginNote,
       offsets: [c.start, c.end] as [number, number],
@@ -141,7 +191,7 @@ export function PaperDocumentPane({
     }));
 
     return { segments: built, marginNotes: notes };
-  }, [originalText, records, radar]);
+  }, [displayText, records, activeRadar, ambiguities, activeSource.id]);
 
   const classForKind = (kind: TextSegment["kind"]) => {
     switch (kind) {
@@ -160,17 +210,50 @@ export function PaperDocumentPane({
 
   return (
     <aside
-      className="paper-surface rounded-lg border p-4 sm:p-5 lg:sticky lg:top-4 shadow-sm"
+      className="paper-surface rounded-2xl border p-4 sm:p-5 lg:sticky lg:top-28"
       style={{ borderColor: "var(--rule-strong)" }}
-      aria-label="Marked-up original client request"
+      aria-label="Marked-up source client messages"
     >
+      {/* Source Switcher (Original Request vs Client Replies) */}
+      {sources.length > 1 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 pb-2.5 mb-3 border-b"
+          style={{ borderColor: "var(--rule)" }}
+          role="tablist"
+          aria-label="Source messages"
+        >
+          {sources.map((src) => {
+            const active = src.id === activeSource.id;
+            return (
+              <button
+                key={src.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onChangeActiveSourceId(src.id)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-mono-code font-semibold border transition-colors"
+                style={{
+                  backgroundColor: active ? "var(--ink)" : "var(--paper-elevated)",
+                  color: active ? "var(--paper-elevated)" : "var(--ink-secondary)",
+                  borderColor: active ? "var(--ink)" : "var(--rule)",
+                }}
+              >
+                {src.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div
         className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b"
         style={{ borderColor: "var(--rule)" }}
       >
         <div>
           <h2 className="text-xs font-mono-code font-bold uppercase tracking-wider" style={{ color: "var(--ink)" }}>
-            Original Request (Immutable Source)
+            {activeSource.kind === "original"
+              ? "Original Request (Immutable Source)"
+              : `${activeSource.label} (Follow-Up Evidence)`}
           </h2>
           <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
             Click any redlined span to jump to its audit card.
@@ -187,16 +270,16 @@ export function PaperDocumentPane({
 
       {/* Document Body */}
       <div
-        className="font-serif-paper text-[1.03rem] leading-[1.75] p-3.5 rounded border whitespace-pre-wrap break-words"
+        className="font-serif-paper text-[1.02rem] leading-[1.75] p-3.5 rounded-xl border whitespace-pre-wrap break-words"
         style={{
           backgroundColor: "var(--paper-elevated)",
           borderColor: "var(--rule)",
           color: "var(--ink)",
         }}
       >
-        {originalText.trim().length === 0 ? (
+        {displayText.trim().length === 0 ? (
           <span className="italic text-sm" style={{ color: "var(--ink-muted)" }}>
-            (Empty request)
+            (Empty source message)
           </span>
         ) : (
           segments.map((seg, i) => {
@@ -245,7 +328,7 @@ export function PaperDocumentPane({
       {/* Hover Preview Strip */}
       {hoveredSeg && (
         <div
-          className="mt-2.5 p-2.5 rounded border text-xs"
+          className="mt-2.5 p-2.5 rounded-lg border text-xs"
           style={{
             backgroundColor: "var(--paper-elevated)",
             borderColor: "var(--vermilion)",
@@ -273,7 +356,7 @@ export function PaperDocumentPane({
         </div>
         {marginNotes.length === 0 ? (
           <p className="text-xs italic" style={{ color: "var(--ink-muted)" }}>
-            No inline redline spans anchored yet.
+            No inline redline spans anchored in {activeSource.label}.
           </p>
         ) : (
           <ul className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
@@ -282,7 +365,7 @@ export function PaperDocumentPane({
                 <button
                   type="button"
                   onClick={() => mn.recordId && onSelectRecord(mn.recordId)}
-                  className="w-full text-left p-2 rounded border text-xs transition-colors hover:opacity-90"
+                  className="w-full text-left p-2 rounded-lg border text-xs transition-colors hover:opacity-90"
                   style={{
                     backgroundColor:
                       mn.recordId && mn.recordId === selectedRecordId

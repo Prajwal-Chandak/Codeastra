@@ -1,11 +1,12 @@
-import { Check, Edit3, PauseCircle, ShieldCheck } from "lucide-react";
+import { Check, Edit3, History, PauseCircle, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import type { QuarantinedRecord, RequirementRecord } from "../engine/types";
+import type { AmbiguityCandidate, QuarantinedRecord, RequirementRecord } from "../engine/types";
 import { StatusStamp, type StampKind } from "./StatusStamp";
 
 interface EvidenceTabProps {
   records: RequirementRecord[];
   quarantined: QuarantinedRecord[];
+  ambiguities?: AmbiguityCandidate[];
   selectedRecordId: string | null;
   onSelectRecord: (id: string) => void;
   onConfirmRecord: (id: string) => void;
@@ -24,8 +25,12 @@ function explainGates(rec: RequirementRecord) {
   const g1 =
     rec.status === "missing"
       ? "Skipped (missing decisions have no client quote)."
+      : rec.stale_evidence
+      ? `Invalidated — Original quote (${rec.source_id ?? "src_orig"} @${rec.offsets?.[0]}..${rec.offsets?.[1]}) is stale after user edit.`
       : rec.offsets
-      ? `Passed — Exact substring found at char ${rec.offsets[0]}..${rec.offsets[1]}.`
+      ? `Passed (${rec.source_id ?? "src_orig"}) — Exact substring verified at char ${rec.offsets[0]}..${rec.offsets[1]}.`
+      : rec.reply_offsets
+      ? `Passed (${rec.reply_source_id ?? "src_reply"}) — Reply quote verified at char ${rec.reply_offsets[0]}..${rec.reply_offsets[1]}.`
       : "Unverified — No verbatim span offset anchored.";
 
   const flagNotes: string[] = [];
@@ -39,23 +44,28 @@ function explainGates(rec: RequirementRecord) {
   if (rec.flags?.includes("RELATIVE_DATE"))
     flagNotes.push("Relative date/urgency needs exact calendar date.");
   if (rec.flags?.includes("CONTRADICTION"))
-    flagNotes.push("Contradicts another statement in the request.");
+    flagNotes.push("Contradicts another statement.");
+  if (rec.flags?.includes("UNSUPPORTED_SPECIFICITY"))
+    flagNotes.push("Claim adds specifics beyond verbatim quote.");
 
   const g2 =
     flagNotes.length > 0
       ? flagNotes.join(" ")
-      : "Passed — No negation, tentative modality, or contradiction issues.";
+      : `Semantic check: ${rec.semantic_support ?? "verified"} — entity, numeric, actor & modality consistent.`;
 
-  const g3 = rec.user_edited
-    ? "User-edited — Prior verification cleared; awaiting confirmation."
-    : rec.verified
-    ? "Locked — Eligible for confirmed brief."
-    : "Pending human review.";
+  const g3 =
+    rec.approval_state === "builder_approved"
+      ? "Builder-Approved [Awaiting Client] — not counted as client-confirmed evidence."
+      : rec.user_edited
+      ? "User-edited — Prior client verification cleared; awaiting re-verification."
+      : rec.verified
+      ? "Client-Confirmed — Eligible for confirmed brief."
+      : "Pending human review.";
 
   const g4 =
-    rec.status === "confirmed"
-      ? "Included in Confirmed Brief & Deliverables Checklist."
-      : "Held outside Confirmed Brief as [To be confirmed].";
+    rec.status === "confirmed" && !rec.stale_evidence && !rec.user_edited && rec.provenance !== "builder_proposed"
+      ? "Included in Client-Confirmed Brief."
+      : "Held outside Client-Confirmed Brief as [To be confirmed].";
 
   return { g1, g2, g3, g4 };
 }
@@ -63,6 +73,7 @@ function explainGates(rec: RequirementRecord) {
 export function EvidenceTab({
   records,
   quarantined,
+  ambiguities = [],
   selectedRecordId,
   onSelectRecord,
   onConfirmRecord,
@@ -77,14 +88,11 @@ export function EvidenceTab({
 
   return (
     <div className="space-y-4">
-      {/* Inspector Panel */}
+      {/* Compact Evidence Inspector */}
       {selectedRecord && (
         <div
-          className="rounded-lg border p-3.5"
-          style={{
-            backgroundColor: "var(--paper-elevated)",
-            borderColor: "var(--rule-strong)",
-          }}
+          className="studio-card rounded-2xl p-4"
+          style={{ borderColor: "var(--rule)" }}
           aria-label="Evidence inspector"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -98,13 +106,27 @@ export function EvidenceTab({
                 Evidence Inspector
               </h3>
             </div>
-            <StatusStamp kind={getStampKind(selectedRecord)} compact />
+            <div className="flex items-center gap-2">
+              {selectedRecord.stale_evidence && (
+                <span
+                  className="text-[10px] font-mono-code font-bold px-2 py-0.5 rounded border"
+                  style={{
+                    backgroundColor: "var(--vermilion-soft)",
+                    borderColor: "var(--vermilion)",
+                    color: "var(--vermilion)",
+                  }}
+                >
+                  STALE QUOTE (EDITED)
+                </span>
+              )}
+              <StatusStamp kind={getStampKind(selectedRecord)} compact />
+            </div>
           </div>
 
           <p className="text-sm font-medium mb-2">{selectedRecord.statement}</p>
 
           <div
-            className="grid sm:grid-cols-2 gap-2 text-xs p-2.5 rounded border mb-2.5"
+            className="grid sm:grid-cols-2 gap-2 text-xs p-2.5 rounded-lg border mb-2"
             style={{
               backgroundColor: "var(--paper-bg)",
               borderColor: "var(--rule)",
@@ -112,7 +134,7 @@ export function EvidenceTab({
           >
             <div>
               <span className="font-mono-code text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                Quote:{" "}
+                Quote ({selectedRecord.source_id ?? "src_orig"}):{" "}
               </span>
               <span className="font-serif-paper italic">
                 {selectedRecord.source_quote ? `"${selectedRecord.source_quote}"` : "None (missing)"}
@@ -129,57 +151,122 @@ export function EvidenceTab({
               <span style={{ color: "var(--ink-muted)" }}>Provenance: </span>
               <span>
                 {selectedRecord.user_edited
-                  ? "User-edited"
+                  ? `User-edited (${selectedRecord.approval_state ?? "unreviewed"})`
                   : selectedRecord.provenance === "builder_proposed"
                   ? "Builder-Proposed [Unconfirmed]"
+                  : selectedRecord.provenance === "client_reply"
+                  ? `Client Reply (${selectedRecord.reply_source_id ?? "src_reply"})`
                   : "Client Quote"}
               </span>
             </div>
           </div>
 
-          {(() => {
-            const gates = explainGates(selectedRecord);
-            return (
-              <dl className="grid sm:grid-cols-2 gap-2 text-xs">
-                <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
-                  <dt className="font-mono-code font-semibold text-[11px]">Gate 1: Span Check</dt>
-                  <dd style={{ color: "var(--ink-secondary)" }}>{gates.g1}</dd>
+          {/* Progressive disclosure for Gate 1-4 breakdown & revision log */}
+          <details className="text-xs">
+            <summary
+              className="cursor-pointer font-mono-code text-[11px] font-semibold py-1"
+              style={{ color: "var(--ink-secondary)" }}
+            >
+              View Gate 1–4 Receipt &amp; Revision History ({selectedRecord.edit_history?.length ?? 1})
+            </summary>
+            {(() => {
+              const gates = explainGates(selectedRecord);
+              return (
+                <div className="mt-2 space-y-2">
+                  <dl className="grid sm:grid-cols-2 gap-2 text-xs">
+                    <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
+                      <dt className="font-mono-code font-semibold text-[11px]">Gate 1: Source &amp; Span</dt>
+                      <dd style={{ color: "var(--ink-secondary)" }}>{gates.g1}</dd>
+                    </div>
+                    <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
+                      <dt className="font-mono-code font-semibold text-[11px]">Gate 2: Semantic Guard</dt>
+                      <dd style={{ color: "var(--ink-secondary)" }}>{gates.g2}</dd>
+                    </div>
+                    <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
+                      <dt className="font-mono-code font-semibold text-[11px]">Gate 3: Human Lock</dt>
+                      <dd style={{ color: "var(--ink-secondary)" }}>{gates.g3}</dd>
+                    </div>
+                    <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
+                      <dt className="font-mono-code font-semibold text-[11px]">Gate 4: Compiler</dt>
+                      <dd style={{ color: "var(--ink-secondary)" }}>{gates.g4}</dd>
+                    </div>
+                  </dl>
+
+                  {selectedRecord.edit_history && selectedRecord.edit_history.length > 0 && (
+                    <div className="p-2 rounded border space-y-1" style={{ borderColor: "var(--rule)" }}>
+                      <div className="font-mono-code font-semibold text-[11px] flex items-center gap-1">
+                        <History className="w-3 h-3" aria-hidden="true" />
+                        <span>Revision Log</span>
+                      </div>
+                      {selectedRecord.edit_history.map((rev, idx) => (
+                        <div key={idx} className="text-[11px]" style={{ color: "var(--ink-secondary)" }}>
+                          <span className="font-mono-code font-semibold">v{rev.version} [{rev.action}]:</span>{" "}
+                          {rev.note}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
-                  <dt className="font-mono-code font-semibold text-[11px]">Gate 2: Semantic Guard</dt>
-                  <dd style={{ color: "var(--ink-secondary)" }}>{gates.g2}</dd>
-                </div>
-                <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
-                  <dt className="font-mono-code font-semibold text-[11px]">Gate 3: Human Lock</dt>
-                  <dd style={{ color: "var(--ink-secondary)" }}>{gates.g3}</dd>
-                </div>
-                <div className="p-2 rounded border" style={{ borderColor: "var(--rule)" }}>
-                  <dt className="font-mono-code font-semibold text-[11px]">Gate 4: Compiler</dt>
-                  <dd style={{ color: "var(--ink-secondary)" }}>{gates.g4}</dd>
-                </div>
-              </dl>
-            );
-          })()}
+              );
+            })()}
+          </details>
         </div>
       )}
 
-      {/* Audit Cards */}
+      {/* AI-Spotted Ambiguities Strip */}
+      {ambiguities.length > 0 && (
+        <div
+          className="rounded-xl border p-3 text-xs"
+          style={{
+            backgroundColor: "var(--amber-soft)",
+            borderColor: "var(--amber)",
+          }}
+        >
+          <div className="flex items-center gap-1.5 font-mono-code font-bold uppercase text-[11px] mb-1.5" style={{ color: "var(--amber)" }}>
+            <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Ambiguity Radar Findings ({ambiguities.length})</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {ambiguities.slice(0, 8).map((a, i) => (
+              <span
+                key={`${a.phrase}_${i}`}
+                className="px-2 py-0.5 rounded border text-[11px]"
+                style={{
+                  backgroundColor: "var(--paper-elevated)",
+                  borderColor: "var(--rule-strong)",
+                  color: "var(--ink)",
+                }}
+                title={a.reason}
+              >
+                &ldquo;{a.phrase}&rdquo; &bull; {a.category}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Requirement Audit Cards */}
       <div className="space-y-2.5">
         {records.map((rec) => {
           const isSelected = rec.id === selectedRecordId;
           const isEditing = editingId === rec.id;
+          const canClientConfirm =
+            rec.provenance !== "builder_proposed" &&
+            !rec.user_edited &&
+            rec.evidence_valid !== false &&
+            !rec.stale_evidence &&
+            Boolean(rec.offsets);
 
           return (
             <div
               key={rec.id}
               id={`audit-card-${rec.id}`}
               onClick={() => onSelectRecord(rec.id)}
-              className={`rounded-lg border p-3.5 transition-shadow cursor-pointer ${
-                isSelected ? "ring-2" : ""
+              className={`studio-card rounded-2xl p-4 cursor-pointer ${
+                isSelected ? "ring-2 ring-red-500/35" : ""
               }`}
               style={{
-                backgroundColor: "var(--paper-elevated)",
-                borderColor: isSelected ? "var(--vermilion)" : "var(--rule-strong)",
+                borderColor: isSelected ? "var(--vermilion)" : "var(--rule)",
               }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -209,7 +296,11 @@ export function EvidenceTab({
                 </div>
 
                 <span className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-                  {rec.offsets ? `char ${rec.offsets[0]}..${rec.offsets[1]}` : "no span"}
+                  {rec.offsets
+                    ? `${rec.source_id ?? "src_orig"} @${rec.offsets[0]}..${rec.offsets[1]}`
+                    : rec.reply_offsets
+                    ? `${rec.reply_source_id ?? "reply"} @${rec.reply_offsets[0]}..${rec.reply_offsets[1]}`
+                    : "no span"}
                 </span>
               </div>
 
@@ -223,7 +314,7 @@ export function EvidenceTab({
                     value={draftStatement}
                     onChange={(e) => setDraftStatement(e.target.value)}
                     aria-label="Edit requirement statement"
-                    className="flex-1 px-3 py-2 rounded border text-sm"
+                    className="flex-1 px-3 py-2 rounded-lg border text-sm"
                     style={{
                       backgroundColor: "var(--paper-bg)",
                       borderColor: "var(--rule-strong)",
@@ -238,7 +329,7 @@ export function EvidenceTab({
                       }
                       setEditingId(null);
                     }}
-                    className="touch-target px-3 py-2 rounded text-xs font-semibold text-white"
+                    className="touch-target px-3 py-2 rounded-lg text-xs font-semibold text-white"
                     style={{ backgroundColor: "var(--teal)" }}
                   >
                     Save edit
@@ -246,7 +337,7 @@ export function EvidenceTab({
                   <button
                     type="button"
                     onClick={() => setEditingId(null)}
-                    className="touch-target px-3 py-2 rounded text-xs border"
+                    className="touch-target px-3 py-2 rounded-lg text-xs border"
                     style={{ borderColor: "var(--rule-strong)" }}
                   >
                     Cancel
@@ -261,9 +352,13 @@ export function EvidenceTab({
               {rec.source_quote && (
                 <p
                   className="text-xs font-serif-paper italic mb-2 pl-2.5 border-l-2"
-                  style={{ borderColor: "var(--rule-strong)", color: "var(--ink-secondary)" }}
+                  style={{
+                    borderColor: rec.stale_evidence ? "var(--vermilion)" : "var(--rule-strong)",
+                    color: rec.stale_evidence ? "var(--vermilion)" : "var(--ink-secondary)",
+                  }}
                 >
                   &ldquo;{rec.source_quote}&rdquo;
+                  {rec.stale_evidence ? " (stale — edited after extraction)" : ""}
                 </p>
               )}
 
@@ -272,13 +367,13 @@ export function EvidenceTab({
                   className="text-xs font-serif-paper italic mb-2 pl-2.5 border-l-2"
                   style={{ borderColor: "var(--teal)", color: "var(--teal)" }}
                 >
-                  Client reply quote: &ldquo;{rec.reply_quote}&rdquo;
+                  Client reply ({rec.reply_source_id ?? "src_reply"}): &ldquo;{rec.reply_quote}&rdquo;
                 </p>
               )}
 
               {rec.contradiction_quotes && rec.contradiction_quotes.length > 0 && (
                 <p className="text-xs mb-2 font-mono-code" style={{ color: "var(--vermilion)" }}>
-                  Contradiction quotes: {rec.contradiction_quotes.map((q) => `"${q}"`).join(" vs ")}
+                  Contradiction pair: {rec.contradiction_quotes.map((q) => `"${q}"`).join(" vs ")}
                 </p>
               )}
 
@@ -290,7 +385,7 @@ export function EvidenceTab({
                 <button
                   type="button"
                   onClick={() => onConfirmRecord(rec.id)}
-                  className="touch-target px-3 py-1.5 rounded text-xs font-semibold border flex items-center gap-1"
+                  className="touch-target interactive-chip px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1"
                   style={{
                     backgroundColor: "var(--teal-soft)",
                     borderColor: "var(--teal)",
@@ -298,7 +393,7 @@ export function EvidenceTab({
                   }}
                 >
                   <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Confirm</span>
+                  <span>{canClientConfirm ? "Confirm" : "Builder Approve [Awaiting Client]"}</span>
                 </button>
                 <button
                   type="button"
@@ -306,7 +401,7 @@ export function EvidenceTab({
                     setEditingId(rec.id);
                     setDraftStatement(rec.statement);
                   }}
-                  className="touch-target px-3 py-1.5 rounded text-xs font-semibold border flex items-center gap-1"
+                  className="touch-target interactive-chip px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1"
                   style={{
                     backgroundColor: "var(--paper-bg)",
                     borderColor: "var(--rule-strong)",
@@ -319,7 +414,7 @@ export function EvidenceTab({
                 <button
                   type="button"
                   onClick={() => onHoldRecord(rec.id)}
-                  className="touch-target px-3 py-1.5 rounded text-xs font-semibold border flex items-center gap-1"
+                  className="touch-target interactive-chip px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1"
                   style={{
                     backgroundColor: "var(--amber-soft)",
                     borderColor: "var(--amber)",
@@ -338,7 +433,7 @@ export function EvidenceTab({
       {/* Quarantined / Blocked Claims Summary */}
       {quarantined.length > 0 && (
         <div
-          className="rounded-lg border p-3.5"
+          className="rounded-2xl border p-4"
           style={{
             backgroundColor: "var(--vermilion-soft)",
             borderColor: "var(--vermilion)",
@@ -354,7 +449,7 @@ export function EvidenceTab({
             {quarantined.map((q, i) => (
               <li
                 key={`${q.record.id}_${i}`}
-                className="p-2 rounded border"
+                className="p-2.5 rounded-lg border"
                 style={{
                   backgroundColor: "var(--paper-elevated)",
                   borderColor: "var(--rule)",

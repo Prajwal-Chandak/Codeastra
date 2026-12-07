@@ -1,10 +1,12 @@
 import type {
+  DecisionNode,
+  DecisionResolution,
   RankedQuestion,
   ReadinessAxisDetail,
   ReadinessReport,
   RecordStatus,
   RequirementRecord,
-} from "./types";
+} from "./types.ts";
 
 const SIX_AXES: Array<{
   axis: ReadinessAxisDetail["axis"];
@@ -18,56 +20,103 @@ const SIX_AXES: Array<{
   { axis: "definition_of_done", label: "Definition of Done" },
 ];
 
-function weightForStatus(status: RecordStatus): number {
-  if (status === "confirmed") return 1.0;
+function weightForStatus(
+  status: RecordStatus | "not_applicable",
+  partial?: boolean
+): number {
+  if (status === "not_applicable") return 1.0;
+  if (status === "confirmed") return partial ? 0.65 : 1.0;
   if (status === "unclear") return 0.35;
   return 0.0;
 }
 
-function resolveAxisStatus(records: RequirementRecord[], axis: ReadinessAxisDetail["axis"]): RecordStatus {
+function resolveAxisStatus(
+  records: RequirementRecord[],
+  axis: ReadinessAxisDetail["axis"],
+  resolutions?: Record<string, DecisionResolution>,
+  nodes?: DecisionNode[]
+): { status: RecordStatus | "not_applicable"; partial: boolean } {
+  const naResolution = resolutions
+    ? Object.values(resolutions).find(
+        (res) =>
+          res.kind === "not_applicable" &&
+          nodes?.some((n) => n.id === res.decisionId && n.category === axis)
+      )
+    : undefined;
+
   const matching = records.filter((r) => r.category === axis);
-  if (matching.length === 0) return "missing";
-
-  // If any record on this axis is unclear (or tentative/contradiction), and none confirmed, it's unclear.
-  // If there is a confirmed record and also an unclear/contradicted record on the SAME axis:
-  // contradictions/tentative on scope_pages or timeline demote to unclear.
-  const hasContradiction = matching.some((r) => r.flags?.includes("CONTRADICTION"));
-  if (hasContradiction) return "unclear";
-
-  const hasConfirmed = matching.some((r) => r.status === "confirmed");
-  const hasUnclear = matching.some((r) => r.status === "unclear");
-
-  if (axis === "timeline" || axis === "scope_pages" || axis === "design") {
-    if (hasUnclear) return "unclear";
-    if (hasConfirmed) return "confirmed";
-    return "missing";
+  if (matching.length === 0) {
+    if (naResolution) return { status: "not_applicable", partial: false };
+    return { status: "missing", partial: false };
   }
 
-  // For features/content_owner/DoD: confirmed core feature counts as confirmed even if an optional add-on is tentative
-  if (hasConfirmed) return "confirmed";
-  if (hasUnclear) return "unclear";
-  return "missing";
+  const hasConflictOrStale = matching.some(
+    (r) =>
+      r.flags?.includes("CONTRADICTION") ||
+      r.flags?.includes("SEMANTIC_MISMATCH") ||
+      r.stale_evidence === true ||
+      (r.user_edited === true && r.verified !== true)
+  );
+  if (hasConflictOrStale) return { status: "unclear", partial: false };
+
+  const hasValidConfirmed = matching.some(
+    (r) =>
+      r.status === "confirmed" &&
+      r.provenance !== "builder_proposed" &&
+      r.evidence_valid !== false
+  );
+  const hasUnclearNonTentative = matching.some(
+    (r) => r.status === "unclear" && r.polarity !== "tentative"
+  );
+  const hasTentativeUnclear = matching.some(
+    (r) => r.status === "unclear" && r.polarity === "tentative"
+  );
+
+  if (axis === "timeline" || axis === "scope_pages" || axis === "design") {
+    if (hasUnclearNonTentative || hasTentativeUnclear) return { status: "unclear", partial: false };
+    if (hasValidConfirmed) return { status: "confirmed", partial: false };
+    return { status: "missing", partial: false };
+  }
+
+  // For features / content_owner / DoD:
+  // If core item is confirmed AND there is non-tentative unresolved clarity/proposal on the same axis -> partial (0.65)
+  if (hasValidConfirmed) {
+    return { status: "confirmed", partial: hasUnclearNonTentative };
+  }
+  if (hasUnclearNonTentative || hasTentativeUnclear) {
+    return { status: "unclear", partial: false };
+  }
+  if (naResolution) return { status: "not_applicable", partial: false };
+  return { status: "missing", partial: false };
 }
 
 /**
  * Computes the 6-axis heuristic Scope Readiness Score:
- *   Confirmed = 1.0, Unclear = 0.35, Missing = 0.0
+ *   Confirmed = 1.0 (0.65 if mixed with open non-tentative caveats),
+ *   Not Applicable (explicit) = 1.0,
+ *   Unclear = 0.35, Missing = 0.0
  *   Score = Math.round((sum / 6) * 100)
  *
- * Clinic example: features=1.0, design=0.35, timeline=0.35, others=0 => 1.70/6 = 28.33% -> 28%.
- * FORBIDDEN: Never outputs "Ready to Build" while any P0 question/decision is unresolved.
+ * FORBIDDEN: Never allows "Ready to Build" while any P0, suppressed critical decision,
+ * or unresolved evidence conflict remains open. Always labeled (Heuristic).
  */
 export function computeReadiness(
   records: RequirementRecord[],
-  activeQuestions: RankedQuestion[]
+  activeQuestions: RankedQuestion[],
+  options?: {
+    suppressedQuestions?: RankedQuestion[];
+    resolutions?: Record<string, DecisionResolution>;
+    nodes?: DecisionNode[];
+  }
 ): ReadinessReport {
   const axes: ReadinessAxisDetail[] = SIX_AXES.map(({ axis, label }) => {
-    const status = resolveAxisStatus(records, axis);
+    const resolved = resolveAxisStatus(records, axis, options?.resolutions, options?.nodes);
     return {
       axis,
       label,
-      status,
-      weight: weightForStatus(status),
+      status: resolved.status,
+      partial: resolved.partial,
+      weight: weightForStatus(resolved.status, resolved.partial),
     };
   });
 
@@ -76,11 +125,30 @@ export function computeReadiness(
   const score = Math.round(rawPct);
 
   const unresolvedP0Count = activeQuestions.filter((q) => q.tier === "P0").length;
-  const readyToBuildAllowed = unresolvedP0Count === 0 && score >= 85;
+  const suppressedCriticalCount = (options?.suppressedQuestions ?? []).filter(
+    (q) => q.targetsCriticalUnresolved || q.rawScore >= 4.0
+  ).length;
+  const unresolvedConflictCount = records.filter(
+    (r) =>
+      r.flags?.includes("CONTRADICTION") ||
+      r.flags?.includes("SEMANTIC_MISMATCH") ||
+      r.stale_evidence === true ||
+      (r.user_edited === true && r.verified !== true)
+  ).length;
+
+  const readyToBuildAllowed =
+    unresolvedP0Count === 0 &&
+    suppressedCriticalCount === 0 &&
+    unresolvedConflictCount === 0 &&
+    score >= 85;
 
   let label = "Clarification Needed (Heuristic)";
-  if (unresolvedP0Count > 0) {
+  if (unresolvedConflictCount > 0) {
+    label = `Evidence Conflicts / Stale Edits (${unresolvedConflictCount}) — Heuristic`;
+  } else if (unresolvedP0Count > 0) {
     label = `P0 Blockers Open (${unresolvedP0Count}) — Heuristic`;
+  } else if (suppressedCriticalCount > 0) {
+    label = `Blocked Downstream Decisions (${suppressedCriticalCount}) — Heuristic`;
   } else if (readyToBuildAllowed) {
     label = "Scope Substantially Confirmed (Heuristic)";
   } else {
@@ -97,6 +165,8 @@ export function computeReadiness(
     isHeuristic: true,
     readyToBuildAllowed,
     unresolvedP0Count,
+    suppressedCriticalCount,
+    unresolvedConflictCount,
     axes,
     calculationFormula,
   };

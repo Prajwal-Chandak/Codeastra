@@ -1,8 +1,13 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { handleExtract } from "./api/extract.ts";
 
-function localExtractDevProxy(): Plugin {
+/**
+ * Server-only dev middleware proxy for /api/extract.
+ * Loads GEMINI_API_KEY and GEMINI_MODEL strictly on the Node server side via loadEnv,
+ * never injecting them into client `define` or VITE_* variables.
+ */
+function localExtractDevProxy(serverEnv: Record<string, string>): Plugin {
   return {
     name: "briefready-local-extract-proxy",
     configureServer(server) {
@@ -12,21 +17,27 @@ function localExtractDevProxy(): Plugin {
           return;
         }
         let raw = "";
+        let abortedForSize = false;
         req.on("data", (chunk: Buffer) => {
+          if (abortedForSize) return;
           raw += chunk.toString("utf8");
-          if (raw.length > 32_768) {
+          if (Buffer.byteLength(raw, "utf8") > 32_768) {
+            abortedForSize = true;
             res.statusCode = 413;
+            res.setHeader("Content-Type", "application/json");
             res.end(JSON.stringify({ fallback: true, reason: "payload_too_large" }));
+            req.destroy();
           }
         });
         req.on("end", async () => {
+          if (abortedForSize) return;
           try {
             const parsed = JSON.parse(raw || "{}");
             const out = await handleExtract(
               parsed,
               {
-                GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-                GEMINI_MODEL: process.env.GEMINI_MODEL,
+                GEMINI_API_KEY: serverEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY,
+                GEMINI_MODEL: serverEnv.GEMINI_MODEL || process.env.GEMINI_MODEL,
               },
               { clientIp: req.socket.remoteAddress ?? "local" }
             );
@@ -44,6 +55,10 @@ function localExtractDevProxy(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), localExtractDevProxy()],
+export default defineConfig(({ mode }) => {
+  // Load ALL env vars strictly for server-side proxy usage; Vite still only exposes VITE_* to client
+  const serverEnv = loadEnv(mode, process.cwd(), "");
+  return {
+    plugins: [react(), localExtractDevProxy(serverEnv)],
+  };
 });
