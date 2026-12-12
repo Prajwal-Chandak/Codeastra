@@ -1,30 +1,31 @@
-# BriefReady — Architecture Overview
+# BriefReady — Round 3 Architecture
 
-## Core Separation of Concerns
+## Architectural Principle: Untrusted Extraction vs Deterministic Verification
 
-BriefReady enforces an **untrusted-extraction vs deterministic-verification** boundary:
+BriefReady enforces an absolute trust boundary between **candidate extraction** (LLM or local regex heuristics) and **scope verification, graph planning, simulation, and compilation**:
 
-1. **Untrusted Extraction Layer (`api/extract.ts`, `src/engine/fallback.ts`)**
-   - Online mode calls Google Gemini `v1beta` (`generateContent`) at most once per analysis (+ at most 1 JSON repair inside a strict 12-second `AbortController` budget).
-   - Output is bounded and validated strictly by `LlmExtractionSchema` (`records` max 25, `ambiguity_candidates` max 20, optional `proposed_decisions` max 12, `candidate_questions` max 12, `hypothetical_branches` max 4).
-   - Never generates the final brief text directly.
+1. **Untrusted Extraction Layer (`src/server/extract.ts` → `api/extract.js`, `src/engine/fallback.ts`)**
+   - At most 1 `/api/extract` call per analysis (+ max 1 JSON repair inside a 12s `AbortController` ceiling).
+   - Output is bounded and validated strictly by `LlmExtractionSchema` ([`src/engine/schema.ts`](src/engine/schema.ts)).
+   - Never emits final briefs or alters confirmation invariants.
 
-2. **Deterministic Verification & Compiler Layer (`src/engine/gate.ts`, `src/engine/compile.ts`, `src/engine/dod.ts`)**
-   - `runGates` checks structural validity, unique IDs, prompt injection on quotes & enclosing clauses, exact un-normalized `indexOf` substring matching, semantic entity/action/numeric/actor consistency, negation scope, tentative/conditional/alternative modality, and cross-record contradictions.
-   - `editRecord` invalidates prior evidence, marks `stale_evidence: true`, resets `status: "unclear"`, and appends `edit_history`.
-   - `compileBrief` re-enforces `isEligibleForConfirmedBrief` invariants independently of UI state.
-   - `compileAcceptanceConditions` builds requirement-linked Given–When–Then acceptance specs, flags untestable items, and sets `needsReview: true` whenever linked requirements change.
+2. **Semantic Evidence Firewall & Cross-Message Layer (`src/engine/recovery.ts`, `src/engine/gate.ts`, `src/engine/contradictions.ts`, `src/engine/manifest.ts`)**
+   - `segmentClauses` & `getClauseAround`: sentence/contrastive-comma boundaries prevent period bleed during negation checks.
+   - `attemptEvidenceRecovery`: deterministic 7-step recovery trims trailing punctuation/vague modifiers or resolves uniquely matching repeated-quote context without manufacturing text.
+   - `runGates`: checks unique IDs, prompt injection heuristics, un-normalized `indexOf` offsets, domain entity/action/numeric/actor alignment, negation, modality (`TENTATIVE`/`CONDITIONAL`/`ALTERNATIVE`), and internal contradictions. Self-reported `supports_claim: "yes"` can only be downgraded, never bypass a deterministic block.
+   - `editRecord` & `confirmRecord`: user modifications invalidate prior quotations (`stale_evidence: true`, `status: "unclear"`). Builder-approved modified/proposed items receive `approval_state: "builder_approved"` cleanly separated from `client_confirmed`.
+   - `analyzeCrossMessageReply` & `resolveCrossMessageConflict`: detects polar reversals across `src_orig` and `src_reply_N`, preserving full supersession provenance.
+   - `buildEvidenceManifest` & `verifyEvidenceManifest`: Web Crypto SHA-256 digests over recursively sorted canonical JSON (`briefready-manifest-v1`).
 
-3. **Canonical Multi-Source & Delta-Patching Layer (`src/engine/patch.ts`, `src/App.tsx`)**
-   - Original requests live in `src_orig`; client follow-up replies live in `src_reply_1..N`.
-   - `reply_offsets` only annotate the corresponding reply `SourceMessage` in `PaperDocumentPane`, preventing reply offsets from highlighting unrelated characters in the original request.
-   - Changes require explicit user approval (`Propose -> Approve / Reject`).
+3. **Project Graph, Rework Blast Radius & Time Machine (`src/engine/graph.ts`, `src/engine/projectGraph.ts`, `src/engine/blastRadius.ts`, `src/engine/timeline.ts`)**
+   - Heterogeneous typed graph connecting `requirement`, `deliverable`, `feature`, `constraint`, `decision`, `question`, `integration`, `responsibility`, and `acceptance` nodes via 8 directed edge types.
+   - Cycle-safe BFS blast radius simulation supports pure non-mutating previews, idempotent application, DoD `needsReview` flagging, decision reopening (`findAffectedDecisionIds`), and exportable Markdown reports.
+   - `diffTimelineSnapshots` and `restoreTimelineSnapshot` provide field-level diffs and non-destructive baseline restoration.
 
-4. **Adaptive Planning, Auction & Assumption Control (`src/engine/graph.ts`, `src/engine/rank.ts`, `src/engine/auction.ts`, `src/engine/assumptions.ts`, `src/engine/timeline.ts`, `src/engine/readiness.ts`, `src/engine/simulator.ts`)**
-   - Plain TypeScript adjacency-list DAG with 3-color DFS cycle detection and duplicate/invalid-parent rejection.
-   - Domain relevance pruning removes payment/auth questions for unrelated static sites.
-   - Greedy marginal-coverage ranking discounts covered uncertainty iteratively without falsely resolving decisions.
-   - **Assumption Auction** selects the top `k` marginal-gain questions under a user-chosen question limit while highlighting uncovered critical decisions.
-   - **Silent Assumption Detector** flags unstated implementation risks separately from Confirmed Scope and explicit exclusions without duplicating existing questions.
-   - **Scope Time Machine Lite** records bounded read-only workspace snapshots (`MAX_TIMELINE_SNAPSHOTS = 20`).
-   - **Scope Collision Lab** maps ambiguous phrases to pre-built, zero-eval React workflow primitives.
+4. **Clarification Optimiser & Assumption Control (`src/engine/rank.ts`, `src/engine/counterfactual.ts`, `src/engine/auction.ts`, `src/engine/assumptions.ts`)**
+   - Combines greedy marginal-coverage selection with bounded depth lookahead across `A / B / Not decided / Other` branches using explicitly uniform heuristic priors.
+   - Never leaks simulated lookahead branches into confirmed records.
+
+5. **Presentation & State Continuity (`src/App.tsx`, `src/components/`)**
+   - Dual **Guided Mode** (5-step flow + Next Best Action) and **Expert Mode** share one live React state tree persisted optionally under versioned Zod schema `v3` (`migrateWorkspaceSnapshot` migrates Round 2 `v2` drafts seamlessly).
+   - Heavy secondary workspaces (`OverviewSection`, `BlastRadiusSection`, `ScopeLabTab`, `BreakMePanel`) load via React lazy boundaries.

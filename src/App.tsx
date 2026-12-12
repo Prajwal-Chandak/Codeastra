@@ -1249,6 +1249,9 @@ export default function App() {
     setErrorBanner(null);
     setConfirmStartOver(false);
     setFocusMode(false);
+    setShowLeftSource(true);
+    setShowRightInspector(true);
+    setMobilePane("workspace");
     setScreen("intake");
     showToast("Workspace cleared");
   };
@@ -2041,10 +2044,14 @@ export default function App() {
                 </div>
 
                 {/* RIGHT REGION: Collapsible Contextual Inspector */}
-                {showRightInspector && !focusMode && (
+                {((showRightInspector && !focusMode) || mobilePane === "inspector") && (
                   <div
                     className={`no-print lg:col-span-3 ${
-                      mobilePane === "inspector" ? "block" : "hidden lg:block"
+                      mobilePane === "inspector"
+                        ? showRightInspector && !focusMode
+                          ? "block"
+                          : "block lg:hidden"
+                        : "hidden lg:block"
                     }`}
                   >
                     <RightInspectorPane
@@ -2054,7 +2061,10 @@ export default function App() {
                       readOnly={isReadOnlySnapshot}
                       onConfirmRecord={handleConfirmRecord}
                       onHoldRecord={handleHoldRecord}
-                      onClose={() => setShowRightInspector(false)}
+                      onClose={() => {
+                        setShowRightInspector(false);
+                        setMobilePane("workspace");
+                      }}
                     />
                   </div>
                 )}
