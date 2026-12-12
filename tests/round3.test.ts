@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyScopeChange, computeBlastRadius, simulateScopeChange } from "../src/engine/blastRadius.ts";
+import { runAssumptionAuction } from "../src/engine/auction.ts";
 import { analyzeCrossMessageReply, resolveCrossMessageConflict } from "../src/engine/contradictions.ts";
+import { optimizeClarificationsCounterfactual, simulateQuestionBranches } from "../src/engine/counterfactual.ts";
 import { extractFallback } from "../src/engine/fallback.ts";
 import { runGates } from "../src/engine/gate.ts";
 import { buildDefaultProjectGraph } from "../src/engine/graph.ts";
@@ -492,5 +494,68 @@ describe("Round 3 Phase 2 — Rework Blast Radius & Advanced Scope Time Machine"
     expect(restored.nextTimeline[2].versionLabel).toBe("Restored from v1");
     expect(restored.restoredRecords.some((r) => r.id === "req_extra")).toBe(false);
     expect(Object.keys(restored.restoredResolutions)).toHaveLength(0);
+  });
+});
+
+describe("Round 3 Phase 3 — Counterfactual Clarification Optimiser", () => {
+  it("evaluates A / B / Not decided / Other branches with conservative priors without mutating scope", () => {
+    const text = "We need a restaurant website with online ordering and customer accounts.";
+    const gated = runGates(extractFallback(text).records, text);
+    const graph = buildDefaultProjectGraph(gated.accepted, text);
+    const ranker = rankQuestions(graph);
+    const resolvedSet = new Set<string>();
+
+    const q1 = ranker.active.find((q) => q.id === "Q1_FLOW");
+    expect(q1).toBeDefined();
+    const branches = simulateQuestionBranches(q1!, graph, resolvedSet);
+    expect(branches).toHaveLength(4);
+    expect(branches.map((b) => b.optionKey)).toEqual(["A", "B", "Not decided", "Other"]);
+    expect(branches.every((b) => b.weightBasis.includes("NOT measured probability"))).toBe(true);
+
+    // Branch A prunes downstream checkout/auth, Branch B unlocks them
+    const branchA = branches[0];
+    const branchB = branches[1];
+    expect(branchA.deactivatedDecisions.length).toBeGreaterThanOrEqual(1);
+    expect(branchB.activatedDecisions.length).toBeGreaterThanOrEqual(1);
+    expect(resolvedSet.size).toBe(0);
+    expect(graph.nodes.get("D1_FLOW")?.resolved).toBe(false);
+
+    const opt = optimizeClarificationsCounterfactual({
+      graph,
+      ranker,
+      budget: 2,
+      resolvedIds: resolvedSet,
+    });
+    expect(opt.recommendedIds).toHaveLength(2);
+    expect(opt.analyses[0].counterfactualUtility).toBeGreaterThan(0);
+  });
+
+  it("recalculates next-batch clarification plan adaptively after resolving parent decision", () => {
+    const text = "We need an e-commerce store with online ordering, cart and payments.";
+    const gated = runGates(extractFallback(text).records, text);
+
+    const graphBefore = buildDefaultProjectGraph(gated.accepted, text);
+    const rankBefore = rankQuestions(graphBefore);
+    const auctionBefore = runAssumptionAuction(rankBefore, graphBefore, 3, new Set());
+    expect(rankBefore.suppressed.some((q) => q.id === "Q5_PAYMENTS")).toBe(true);
+    expect(auctionBefore.counterfactualAnalyses?.length).toBe(rankBefore.active.length);
+
+    // Client chooses Option B (full cart & checkout) -> resolve D1_FLOW
+    const resAfter: Record<string, DecisionResolution> = {
+      D1_FLOW: {
+        decisionId: "D1_FLOW",
+        kind: "client_answer",
+        answerText: "(B) Full interactive workflow / checkout",
+        resolvedAt: "2026-12-12T12:00:00.000Z",
+      },
+    };
+    const graphAfter = buildDefaultProjectGraph(gated.accepted, text, { resolutions: resAfter });
+    const rankAfter = rankQuestions(graphAfter);
+    const resolvedAfter = new Set(["D1_FLOW"]);
+    const auctionAfter = runAssumptionAuction(rankAfter, graphAfter, 3, resolvedAfter);
+
+    expect(rankAfter.active.some((q) => q.id === "Q1_FLOW")).toBe(false);
+    expect(rankAfter.active.some((q) => q.id === "Q5_PAYMENTS")).toBe(true);
+    expect(auctionAfter.selectedQuestions.length).toBeLessThanOrEqual(3);
   });
 });

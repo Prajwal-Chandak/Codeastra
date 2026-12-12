@@ -416,6 +416,8 @@ export interface AssumptionAuctionResult {
   weightedUncertaintyCoveragePct: number;
   estimatedEffortPoints: number;
   copyBatchText: string;
+  counterfactualAnalyses?: CounterfactualQuestionAnalysis[];
+  totalExpectedUncertaintyReduced?: number;
 }
 
 export interface SilentAssumption {

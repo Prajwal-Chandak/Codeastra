@@ -1,19 +1,36 @@
+import { optimizeClarificationsCounterfactual } from "./counterfactual.ts";
 import type { DecisionGraph } from "./graph.ts";
-import type { AssumptionAuctionResult, DecisionNode, RankerOutput } from "./types.ts";
+import type { AssumptionAuctionResult, DecisionNode, RankedQuestion, RankerOutput } from "./types.ts";
 
 /**
- * Assumption Auction: selects the highest marginal-gain batch of at most `budget`
- * clarification questions without making any AI call or falsely marking decisions resolved.
+ * Assumption Auction: selects the highest marginal-gain + counterfactual lookahead batch of at most
+ * `budget` clarification questions without making any AI call or falsely marking decisions resolved.
  * Critical unresolved decisions outside the selected batch remain explicitly surfaced.
  */
 export function runAssumptionAuction(
   ranker: RankerOutput,
   graph: DecisionGraph,
   budget: number,
-  resolvedIds: Set<string>
+  resolvedIds: Set<string>,
+  options?: { strategy?: "counterfactual" | "greedy" }
 ): AssumptionAuctionResult {
   const safeBudget = Math.max(1, Math.min(20, Math.floor(budget)));
-  const activePool = ranker.active;
+  const cf = optimizeClarificationsCounterfactual({
+    graph,
+    ranker,
+    budget: safeBudget,
+    resolvedIds,
+  });
+
+  let activePool: RankedQuestion[];
+  if (options?.strategy === "greedy") {
+    activePool = ranker.active;
+  } else {
+    const qMap = new Map(ranker.active.map((q) => [q.id, q]));
+    activePool = cf.analyses
+      .map((a) => qMap.get(a.questionId))
+      .filter((q): q is RankedQuestion => Boolean(q));
+  }
   const selectedQuestions = activePool.slice(0, safeBudget);
   const deferredQuestions = [...activePool.slice(safeBudget), ...ranker.suppressed];
 
@@ -78,5 +95,7 @@ export function runAssumptionAuction(
     weightedUncertaintyCoveragePct,
     estimatedEffortPoints,
     copyBatchText: selectedQuestions.length > 0 ? batchLines.join("\n") : "No open clarification questions.",
+    counterfactualAnalyses: cf.analyses,
+    totalExpectedUncertaintyReduced: cf.totalExpectedUncertaintyReduced,
   };
 }
