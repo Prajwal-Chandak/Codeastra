@@ -1,3 +1,8 @@
+import {
+  attemptEvidenceRecovery,
+  findExactOccurrences,
+  getClauseAround,
+} from "./recovery.ts";
 import { RequirementRecordSchema } from "./schema.ts";
 import type {
   ContradictionPair,
@@ -197,30 +202,7 @@ const WORD_NUMBER_MAP: Record<string, number> = {
   twenty: 20,
 };
 
-function findAllOccurrences(haystack: string, needle: string): Array<[number, number]> {
-  const occurrences: Array<[number, number]> = [];
-  if (!needle) return occurrences;
-  let pos = 0;
-  while (pos <= haystack.length - needle.length) {
-    const idx = haystack.indexOf(needle, pos);
-    if (idx === -1) break;
-    occurrences.push([idx, idx + needle.length]);
-    pos = idx + 1;
-  }
-  return occurrences;
-}
-
-function getClauseAround(text: string, start: number, end: number): string {
-  let left = start;
-  while (left > 0 && !/[.!?\n;,]/.test(text[left - 1])) {
-    left--;
-  }
-  let right = end;
-  while (right < text.length && !/[.!?\n;,]/.test(text[right])) {
-    right++;
-  }
-  return text.slice(left, right).trim();
-}
+// Clause-level findAllOccurrences / getClauseAround live in ./recovery.ts (prevents sentence-boundary bleed)
 
 function extractConcepts(text: string): Set<string> {
   const found = new Set<string>();
@@ -509,15 +491,18 @@ export function runGates(
     if (rec.status === "missing") {
       rec.source_quote = null;
       rec.offsets = null;
+      rec.clause_text = null;
       rec.evidence_valid = false;
       rec.semantic_support = "unverified";
       rec.verified = true;
       rec.approval_state = "unreviewed";
+      rec.verification_method = "deterministic_gate";
+      rec.verification_explanation = "No client quote exists; decision flagged as missing.";
       accepted.push(rec);
       continue;
     }
 
-    // Gate 1B: Exact substring check + indexOf offset recomputation (no normalisation)
+    // Gate 1B: Exact substring check + Intelligent Evidence Recovery before quarantine
     if (!rec.source_quote || rec.source_quote.length === 0) {
       quarantined.push({
         record: { ...rec, verified: false, evidence_valid: false, semantic_support: "unverified" },
@@ -526,53 +511,70 @@ export function runGates(
       continue;
     }
 
-    const occurrences = findAllOccurrences(originalText, rec.source_quote);
+    let workingRec: RequirementRecord = rec;
+    let occurrences = findExactOccurrences(originalText, workingRec.source_quote!);
     if (occurrences.length === 0) {
-      quarantined.push({
-        record: {
-          ...rec,
-          offsets: null,
-          verified: false,
-          evidence_valid: false,
-          semantic_support: "unverified",
-        },
-        reason: "quote not found in original",
-      });
-      continue;
+      const recovery = attemptEvidenceRecovery(workingRec, originalText, "quote not found in original");
+      if (!recovery.recovered || !recovery.record.offsets) {
+        quarantined.push({
+          record: {
+            ...workingRec,
+            offsets: null,
+            verified: false,
+            evidence_valid: false,
+            semantic_support: "unverified",
+          },
+          reason: "quote not found in original",
+        });
+        continue;
+      }
+      workingRec = recovery.record;
+      occurrences = [workingRec.offsets!];
     }
 
     if (occurrences.length > 1) {
-      quarantined.push({
-        record: {
-          ...rec,
-          offsets: null,
-          verified: false,
-          evidence_valid: false,
-          semantic_support: "unverified",
-        },
-        reason: "ambiguous quote",
-        occurrences,
-      });
-      continue;
+      const recovery = attemptEvidenceRecovery(
+        workingRec,
+        originalText,
+        "ambiguous quote",
+        occurrences
+      );
+      if (!recovery.recovered || !recovery.record.offsets) {
+        quarantined.push({
+          record: {
+            ...workingRec,
+            offsets: null,
+            verified: false,
+            evidence_valid: false,
+            semantic_support: "unverified",
+          },
+          reason: "ambiguous quote",
+          occurrences,
+        });
+        continue;
+      }
+      workingRec = recovery.record;
+      occurrences = [workingRec.offsets!];
     }
 
     // Recompute exact offsets directly from indexOf
     const [start, end] = occurrences[0];
-    rec.offsets = [start, end];
+    workingRec.offsets = [start, end];
 
     const clause = getClauseAround(originalText, start, end);
-    const quoteAndClause = `${rec.source_quote} ${clause}`;
+    workingRec.clause_text = clause;
+    const quoteAndClause = `${workingRec.source_quote} ${clause}`;
 
     // Security check: if enclosing clause itself is a prompt injection directive, block claim extracted from it!
     if (INJECTION_PATTERN.test(clause)) {
       quarantined.push({
         record: {
-          ...rec,
+          ...workingRec,
           status: "unclear",
           verified: false,
           evidence_valid: false,
           semantic_support: "mismatch",
-          flags: [...rec.flags!, "PROMPT_INJECTION_CLAUSE"],
+          flags: [...workingRec.flags!, "PROMPT_INJECTION_CLAUSE"],
         },
         reason: "prompt injection / untrusted instruction clause blocked",
       });
@@ -583,7 +585,7 @@ export function runGates(
     let deterministicBlocked = false;
 
     // 2a) Domain Entity / Feature Consistency check (fixes Defect 1)
-    const stmtConcepts = extractConcepts(rec.statement);
+    const stmtConcepts = extractConcepts(workingRec.statement);
     const evidenceConcepts = extractConcepts(quoteAndClause);
     const nonGenericUnsupported: string[] = [];
     for (const c of stmtConcepts) {
@@ -596,12 +598,12 @@ export function runGates(
     if (nonGenericUnsupported.length > 0) {
       quarantined.push({
         record: {
-          ...rec,
+          ...workingRec,
           status: "unclear",
           verified: false,
           evidence_valid: false,
           semantic_support: "mismatch",
-          flags: [...rec.flags!, "SEMANTIC_MISMATCH"],
+          flags: [...workingRec.flags!, "SEMANTIC_MISMATCH"],
         },
         reason: `semantic mismatch: claim introduces unsupported entity/feature (${nonGenericUnsupported.join(", ")}) not present in quote`,
       });
@@ -622,12 +624,12 @@ export function runGates(
     ) {
       quarantined.push({
         record: {
-          ...rec,
+          ...workingRec,
           status: "unclear",
           verified: false,
           evidence_valid: false,
           semantic_support: "mismatch",
-          flags: [...rec.flags!, "SEMANTIC_MISMATCH"],
+          flags: [...workingRec.flags!, "SEMANTIC_MISMATCH"],
         },
         reason: `semantic mismatch: quote supports [${evidenceSpecific.join(", ")}] rather than [${stmtSpecific.join(", ")}]`,
       });
@@ -635,16 +637,16 @@ export function runGates(
     }
 
     // 2b) Action consistency check
-    const actionErr = detectActionMismatch(rec.statement, quoteAndClause);
+    const actionErr = detectActionMismatch(workingRec.statement, quoteAndClause);
     if (actionErr) {
       quarantined.push({
         record: {
-          ...rec,
+          ...workingRec,
           status: "unclear",
           verified: false,
           evidence_valid: false,
           semantic_support: "mismatch",
-          flags: [...rec.flags!, "ACTION_MISMATCH"],
+          flags: [...workingRec.flags!, "ACTION_MISMATCH"],
         },
         reason: actionErr,
       });
@@ -652,19 +654,19 @@ export function runGates(
     }
 
     // 2c) Numeric & Quantity consistency check
-    const stmtNums = extractNumbersForConsistency(rec.statement);
+    const stmtNums = extractNumbersForConsistency(workingRec.statement);
     if (stmtNums.length > 0) {
       const evNums = new Set(extractNumbersForConsistency(quoteAndClause));
       const unsupportedNums = stmtNums.filter((n) => !evNums.has(n));
       if (unsupportedNums.length > 0) {
         quarantined.push({
           record: {
-            ...rec,
+            ...workingRec,
             status: "unclear",
             verified: false,
             evidence_valid: false,
             semantic_support: "mismatch",
-            flags: [...rec.flags!, "NUMERIC_MISMATCH"],
+            flags: [...workingRec.flags!, "NUMERIC_MISMATCH"],
           },
           reason: `numeric mismatch: claim quantity [${unsupportedNums.join(", ")}] is not supported by quoted evidence`,
         });
@@ -674,144 +676,172 @@ export function runGates(
 
     // 2d) Unsupported technical specificity check -> downgrades to unclear
     for (const rx of UNSUPPORTED_SPECIFICITY_PHRASES) {
-      if (rx.test(rec.statement) && !rx.test(quoteAndClause)) {
-        rec.status = "unclear";
+      if (rx.test(workingRec.statement) && !rx.test(quoteAndClause)) {
+        workingRec.status = "unclear";
         deterministicBlocked = true;
-        rec.semantic_support = "partial";
-        if (!rec.flags!.includes("UNSUPPORTED_SPECIFICITY")) {
-          rec.flags!.push("UNSUPPORTED_SPECIFICITY");
+        workingRec.semantic_support = "partial";
+        if (!workingRec.flags!.includes("UNSUPPORTED_SPECIFICITY")) {
+          workingRec.flags!.push("UNSUPPORTED_SPECIFICITY");
         }
       }
     }
 
     // 2e) Actor binding check
-    if (checkActorMismatch(clause, rec.statement)) {
+    if (checkActorMismatch(clause, workingRec.statement)) {
       quarantined.push({
         record: {
-          ...rec,
+          ...workingRec,
           verified: false,
           evidence_valid: false,
           semantic_support: "mismatch",
-          flags: [...rec.flags!, "ACTOR_MISMATCH"],
+          flags: [...workingRec.flags!, "ACTOR_MISMATCH"],
         },
         reason: "actor binding mismatch",
       });
       continue;
     }
-    if (!rec.actor || rec.actor === "unspecified") {
+    if (!workingRec.actor || workingRec.actor === "unspecified") {
       const inferred = inferActorFromClause(clause);
-      if (inferred !== "unspecified") rec.actor = inferred;
+      if (inferred !== "unspecified") workingRec.actor = inferred;
     }
 
-    // 2f) Negation check: "no X required" -> polarity must be excluded (ignore self-correction "no[,]? actually")
+    // 2f) Negation check scoped strictly to enclosing clause (prevents sentence-boundary bleed)
     const clauseWithoutCorrection = clause.replace(/\bno,?\s+actually\b/gi, " ");
     const hasNegation =
-      NEGATION_PATTERN.test(rec.source_quote) || NEGATION_PATTERN.test(clauseWithoutCorrection);
+      NEGATION_PATTERN.test(workingRec.source_quote!) ||
+      NEGATION_PATTERN.test(clauseWithoutCorrection);
     if (hasNegation) {
-      if (rec.polarity === "required") {
+      if (workingRec.polarity === "required") {
         quarantined.push({
           record: {
-            ...rec,
+            ...workingRec,
             polarity: "excluded",
             status: "unclear",
             verified: false,
             evidence_valid: false,
             semantic_support: "mismatch",
-            flags: [...rec.flags!, "NEGATION_CONFLICT"],
+            flags: [...workingRec.flags!, "NEGATION_CONFLICT"],
           },
           reason: "negation mismatch: quote expresses exclusion, not required",
         });
         continue;
       }
-      rec.polarity = "excluded";
+      workingRec.polarity = "excluded";
     }
 
     // 2g) Tentative modality
     if (TENTATIVE_PATTERN.test(quoteAndClause)) {
-      rec.polarity = "tentative";
-      rec.status = "unclear";
+      workingRec.polarity = "tentative";
+      workingRec.status = "unclear";
       deterministicBlocked = true;
-      if (!rec.flags!.includes("TENTATIVE")) rec.flags!.push("TENTATIVE");
+      if (!workingRec.flags!.includes("TENTATIVE")) workingRec.flags!.push("TENTATIVE");
     }
 
     // 2h) Conditionals ("if budget permits", etc.)
     if (CONDITIONAL_PATTERN.test(quoteAndClause)) {
-      rec.status = "unclear";
+      workingRec.status = "unclear";
       deterministicBlocked = true;
-      if (!rec.flags!.includes("CONDITIONAL")) rec.flags!.push("CONDITIONAL");
+      if (!workingRec.flags!.includes("CONDITIONAL")) workingRec.flags!.push("CONDITIONAL");
     }
 
     // 2i) Unresolved alternatives ("either X or Y")
     if (ALTERNATIVE_PATTERN.test(quoteAndClause)) {
-      rec.status = "unclear";
+      workingRec.status = "unclear";
       deterministicBlocked = true;
-      if (!rec.flags!.includes("ALTERNATIVE")) rec.flags!.push("ALTERNATIVE");
+      if (!workingRec.flags!.includes("ALTERNATIVE")) workingRec.flags!.push("ALTERNATIVE");
     }
 
     // 2j) Relative dates & vague pace ("ASAP" never creates a confirmed deadline)
     if (
-      RELATIVE_DATE_PATTERN.test(rec.source_quote) ||
-      (rec.category === "timeline" && RELATIVE_DATE_PATTERN.test(clause))
+      RELATIVE_DATE_PATTERN.test(workingRec.source_quote!) ||
+      (workingRec.category === "timeline" && RELATIVE_DATE_PATTERN.test(clause))
     ) {
-      if (!rec.flags!.includes("RELATIVE_DATE")) rec.flags!.push("RELATIVE_DATE");
-      if (rec.category === "timeline") {
+      if (!workingRec.flags!.includes("RELATIVE_DATE")) workingRec.flags!.push("RELATIVE_DATE");
+      if (workingRec.category === "timeline") {
         const hasExactCalendarDate =
           /\b(\d{1,2}[/-]\d{1,2}|\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2})\b/i.test(
-            rec.source_quote
+            workingRec.source_quote!
           );
         if (!hasExactCalendarDate) {
-          rec.status = "unclear";
+          workingRec.status = "unclear";
           deterministicBlocked = true;
         }
       }
     }
 
-    // 2k) Vague aesthetic term NEVER creates a confirmed page count or design spec
-    if (VAGUE_AESTHETIC_PATTERN.test(rec.source_quote)) {
-      if (rec.category === "scope_pages" && extractPageCountNumber(rec.source_quote) === null) {
-        quarantined.push({
-          record: { ...rec, status: "unclear", verified: false, evidence_valid: false },
-          reason: "vague aesthetic phrase cannot establish page count",
-        });
-        continue;
-      }
-      if (rec.category === "design") {
-        rec.status = "unclear";
+    // 2k) Vague aesthetic term NEVER creates a confirmed page count or design spec;
+    // attempt modifier separation if a concrete deliverable phrase is attached
+    if (VAGUE_AESTHETIC_PATTERN.test(workingRec.source_quote!)) {
+      if (
+        workingRec.category === "scope_pages" &&
+        extractPageCountNumber(workingRec.source_quote!) === null
+      ) {
+        const modRecovery = attemptEvidenceRecovery(
+          workingRec,
+          originalText,
+          "vague aesthetic phrase cannot establish page count"
+        );
+        if (modRecovery.recovered) {
+          workingRec = modRecovery.record;
+        } else {
+          quarantined.push({
+            record: { ...workingRec, status: "unclear", verified: false, evidence_valid: false },
+            reason: "vague aesthetic phrase cannot establish page count",
+          });
+          continue;
+        }
+      } else if (workingRec.category === "design") {
+        workingRec.status = "unclear";
         deterministicBlocked = true;
-        if (!rec.flags!.includes("VAGUE_DESIGN")) rec.flags!.push("VAGUE_DESIGN");
+        if (!workingRec.flags!.includes("VAGUE_DESIGN")) workingRec.flags!.push("VAGUE_DESIGN");
       }
     }
 
     // 2l) LLM supports_claim === "partial" can ONLY downgrade, never upgrade
-    if (rec.supports_claim === "partial") {
-      rec.status = "unclear";
-      rec.semantic_support = "partial";
-      if (!rec.flags!.includes("PARTIAL_SUPPORT")) rec.flags!.push("PARTIAL_SUPPORT");
+    if (workingRec.supports_claim === "partial") {
+      workingRec.status = "unclear";
+      workingRec.semantic_support = "partial";
+      if (!workingRec.flags!.includes("PARTIAL_SUPPORT")) {
+        workingRec.flags!.push("PARTIAL_SUPPORT");
+      }
     }
 
     // Deterministic block always prevents confirmed status
-    if (deterministicBlocked && rec.status === "confirmed") {
-      rec.status = "unclear";
+    if (deterministicBlocked && workingRec.status === "confirmed") {
+      workingRec.status = "unclear";
     }
 
-    rec.evidence_valid = true;
-    if (!rec.semantic_support) {
-      rec.semantic_support = rec.status === "confirmed" ? "verified" : "partial";
+    workingRec.evidence_valid = true;
+    if (!workingRec.semantic_support) {
+      workingRec.semantic_support = workingRec.status === "confirmed" ? "verified" : "partial";
     }
-    rec.verified = rec.status === "confirmed";
-    rec.approval_state = rec.verified ? "client_confirmed" : "unreviewed";
-    if (!rec.edit_history || rec.edit_history.length === 0) {
-      rec.edit_history = [
+    workingRec.verified = workingRec.status === "confirmed";
+    workingRec.approval_state = workingRec.verified ? "client_confirmed" : "unreviewed";
+    if (!workingRec.verification_method) {
+      workingRec.verification_method = "deterministic_gate";
+    }
+    if (!workingRec.verification_explanation) {
+      workingRec.verification_explanation =
+        workingRec.polarity === "excluded"
+          ? `Negation guard verified explicit exclusion in ${workingRec.source_id ?? "src_orig"} [${workingRec.offsets![0]}..${workingRec.offsets![1]}].`
+          : workingRec.verified
+          ? `Verified verbatim substring in ${workingRec.source_id ?? "src_orig"} [${workingRec.offsets![0]}..${workingRec.offsets![1]}] with semantic & clause-negation checks.`
+          : `Grounded substring matched [${workingRec.offsets![0]}..${workingRec.offsets![1]}], held as unclear (${workingRec.flags?.join(", ") || "needs confirmation"}).`;
+    }
+    if (!workingRec.edit_history || workingRec.edit_history.length === 0) {
+      workingRec.edit_history = [
         makeRevision(
-          rec.version ?? 1,
+          workingRec.version ?? 1,
           "extracted",
-          rec.statement,
-          rec.verified ? "Verified against source quote" : "Extracted as unclear (needs confirmation)"
+          workingRec.statement,
+          workingRec.verified
+            ? "Verified against source quote"
+            : "Extracted as unclear (needs confirmation)"
         ),
       ];
     }
 
-    accepted.push(rec);
+    accepted.push(workingRec);
   }
 
   // Cross-record contradiction detection
@@ -863,6 +893,9 @@ export function confirmRecord(record: RequirementRecord): RequirementRecord {
       status: "confirmed",
       verified: true,
       approval_state: "client_confirmed",
+      verification_explanation:
+        record.verification_explanation ??
+        `Confirmed against client quotation [${record.offsets?.[0]}..${record.offsets?.[1]}].`,
       tags: cleanedTags,
       version: nextVersion,
       edit_history: [
@@ -880,6 +913,9 @@ export function confirmRecord(record: RequirementRecord): RequirementRecord {
     status: "unclear",
     verified: false,
     approval_state: "builder_approved",
+    verification_method: "builder_proposal",
+    verification_explanation:
+      "Builder approved locally; lacks fresh client quotation so remains [To be confirmed] until client confirms.",
     tags: Array.from(tags),
     version: nextVersion,
     edit_history: [
@@ -929,6 +965,9 @@ export function editRecord(
     stale_evidence: Boolean(record.source_quote),
     semantic_support: "unverified",
     approval_state: "unreviewed",
+    verification_method: "human_edit",
+    verification_explanation:
+      "User modified statement — prior source quote invalidated until client confirms the updated wording.",
     tags: Array.from(tags),
     version: nextVersion,
     edit_history: [

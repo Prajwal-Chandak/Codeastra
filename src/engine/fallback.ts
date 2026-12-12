@@ -93,8 +93,8 @@ export function extractFallback(originalText: string): {
     });
   }
 
-  // 3. Explicit negations / exclusions ("no login required", "no payment gateway needed", "without login")
-  const negRegex = /\b(no\s+(?:login|payment\s+gateway|payments?|accounts?|auth|authentication|admin|blog|chatbot|analytics)(?:\s+(?:required|needed))?|without\s+(?:login|payment\s+gateway|payments?))\b/gi;
+  // 3. Explicit negations / exclusions ("no login required", "no payment gateway needed", "without login", "do not need online payments")
+  const negRegex = /\b(?:(?:do\s+not|don't|do\s+n't|never|skip)\s+(?:need|want|require|include)\s+(?:online\s+|customer\s+)?(?:login|payment\s+gateway|payments?|accounts?|auth|authentication|admin|blog|chatbot|analytics)|no\s+(?:login|payment\s+gateway|payments?|accounts?|auth|authentication|admin|blog|chatbot|analytics)(?:\s+(?:required|needed))?|without\s+(?:login|payment\s+gateway|payments?))\b/gi;
   let nm: RegExpExecArray | null;
   while ((nm = negRegex.exec(text)) !== null) {
     const q = nm[0];
@@ -130,9 +130,9 @@ export function extractFallback(originalText: string): {
     const globalRegex = new RegExp(chk.regex.source, "gi");
     let fm: RegExpExecArray | null;
     while ((fm = globalRegex.exec(text)) !== null) {
-      // Skip if preceded by a negation token ("no payment gateway", "without login")
-      const before = text.slice(Math.max(0, fm.index - 12), fm.index).toLowerCase();
-      if (/\b(no|not|without|skip|never)\s+$/.test(before)) continue;
+      // Skip if preceded by a negation cue ("no payment gateway", "without login", "do not need customer accounts")
+      const before = text.slice(Math.max(0, fm.index - 28), fm.index).toLowerCase();
+      if (/\b(no|not|without|skip|never|(?:do\s+not|don't|never)\s+(?:need|want|require|include)(?:\s+customer|\s+online)?)\s+$/.test(before)) continue;
 
       uniquePush(records, seenQuotes, {
         id: nextId("feat"),

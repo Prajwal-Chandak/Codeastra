@@ -106,6 +106,7 @@ export const RequirementRecordSchema = z.object({
   polarity: PolaritySchema,
   source_id: z.string().min(1).optional(),
   source_quote: z.string().nullable(),
+  clause_text: z.string().nullable().optional(),
   reply_source_id: z.string().nullable().optional(),
   reply_quote: z.string().nullable().optional(),
   reply_offsets: z
@@ -119,6 +120,20 @@ export const RequirementRecordSchema = z.object({
   evidence_valid: z.boolean().optional(),
   semantic_support: z.enum(["verified", "partial", "unverified", "mismatch"]).optional(),
   approval_state: z.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]).optional(),
+  verification_method: z
+    .enum([
+      "deterministic_gate",
+      "evidence_recovery",
+      "hybrid_semantic",
+      "reply_patch",
+      "human_edit",
+      "builder_proposal",
+    ])
+    .optional(),
+  verification_explanation: z.string().optional(),
+  recovery_note: z.string().optional(),
+  superseded_by: z.string().nullable().optional(),
+  supersedes: z.string().nullable().optional(),
   stale_evidence: z.boolean().optional(),
   user_edited: z.boolean().optional(),
   verified: z.boolean().optional(),
@@ -160,8 +175,57 @@ export const AcceptanceConditionSchema = z.object({
   editedByUser: z.boolean().optional(),
 });
 
+export const CrossMessageConflictSchema = z.object({
+  id: z.string().min(1),
+  originalRecordId: z.string().min(1),
+  originalSourceId: z.string().min(1),
+  originalQuote: z.string().nullable(),
+  originalStatement: z.string().min(1),
+  replySourceId: z.string().min(1),
+  replyQuote: z.string().min(1),
+  replyOffsets: z
+    .tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])
+    .nullable(),
+  proposedStatement: z.string().min(1),
+  proposedCategory: CategorySchema,
+  proposedPolarity: PolaritySchema,
+  relationKind: z.enum([
+    "new_requirement",
+    "explicit_replacement",
+    "conflicting_instruction",
+    "clarification",
+    "unresolved_contradiction",
+  ]),
+  explanation: z.string().min(1),
+  resolutionStatus: z.enum([
+    "unresolved",
+    "accepted_replacement",
+    "kept_original",
+    "clarification_requested",
+  ]),
+});
+
+export const ProjectGraphEdgeSchema = z.object({
+  id: z.string().min(1),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  edgeType: z.enum([
+    "DEPENDS_ON",
+    "ENABLES",
+    "BLOCKS",
+    "CONFLICTS_WITH",
+    "REQUIRES_CLARIFICATION",
+    "REQUIRES_REVALIDATION",
+    "TESTED_BY",
+    "SUPERSEDES",
+  ]),
+  provenance: z.enum(["source_supported", "rule_inferred", "user_defined"]),
+  reason: z.string().min(1),
+});
+
 export const TimelineSnapshotSchema = z.object({
   version: z.number().int().positive(),
+  versionLabel: z.string().optional(),
   timestamp: z.string(),
   trigger: z.enum([
     "initial",
@@ -183,9 +247,10 @@ export const TimelineSnapshotSchema = z.object({
   records: z.array(RequirementRecordSchema),
   resolutions: z.record(DecisionResolutionSchema),
   acceptanceConditions: z.array(AcceptanceConditionSchema),
+  conflicts: z.array(CrossMessageConflictSchema).optional(),
 });
 
-export const WorkspaceSnapshotSchema = z.object({
+export const WorkspaceSnapshotV2Schema = z.object({
   version: z.literal(2),
   engineMode: z.enum(["hybrid", "offline_fallback"]),
   sources: z.array(SourceMessageSchema).min(1),
@@ -195,10 +260,138 @@ export const WorkspaceSnapshotSchema = z.object({
   editedBriefText: z.string(),
   isBriefManuallyEdited: z.boolean(),
   acceptanceConditions: z.array(AcceptanceConditionSchema),
-  timeline: z.array(TimelineSnapshotSchema).max(20).optional(),
+  timeline: z.array(TimelineSnapshotSchema).max(25).optional(),
   dismissedAssumptionIds: z.array(z.string()).max(30).optional(),
   savedAt: z.string(),
 });
+
+export const WorkspaceSnapshotSchema = z.object({
+  version: z.literal(3),
+  uiMode: z.enum(["guided", "expert"]).optional(),
+  engineMode: z.enum(["hybrid", "offline_fallback"]),
+  sources: z.array(SourceMessageSchema).min(1),
+  records: z.array(RequirementRecordSchema),
+  resolutions: z.record(DecisionResolutionSchema),
+  conflicts: z.array(CrossMessageConflictSchema).optional(),
+  userEdges: z.array(ProjectGraphEdgeSchema).optional(),
+  completedChecklistIds: z.record(z.boolean()),
+  editedBriefText: z.string(),
+  isBriefManuallyEdited: z.boolean(),
+  acceptanceConditions: z.array(AcceptanceConditionSchema),
+  timeline: z.array(TimelineSnapshotSchema).max(25).optional(),
+  dismissedAssumptionIds: z.array(z.string()).max(30).optional(),
+  savedAt: z.string(),
+});
+
+export const EvidenceManifestSchema = z
+  .object({
+    schemaVersion: z.literal("briefready-manifest-v1"),
+    projectId: z.string().min(1),
+    snapshotVersion: z.number().int().positive(),
+    generatedAt: z.string().min(1),
+    includeSources: z.boolean(),
+    sources: z.array(
+      z.object({
+        id: z.string().min(1),
+        kind: z.enum(["original", "client_reply"]),
+        label: z.string().min(1),
+        text: z.string(),
+        redacted: z.boolean(),
+      })
+    ),
+    confirmedRequirements: z.array(
+      z.object({
+        id: z.string().min(1),
+        category: CategorySchema,
+        statement: z.string().min(1),
+        sourceId: z.string().min(1),
+        quote: z.string().nullable(),
+        offsets: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).nullable(),
+        replySourceId: z.string().nullable().optional(),
+        replyQuote: z.string().nullable().optional(),
+        replyOffsets: z
+          .tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])
+          .nullable()
+          .optional(),
+        verificationMethod: z.enum([
+          "deterministic_gate",
+          "evidence_recovery",
+          "hybrid_semantic",
+          "reply_patch",
+          "human_edit",
+          "builder_proposal",
+        ]),
+        verificationExplanation: z.string(),
+        approvalState: z.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]),
+        acceptanceIds: z.array(z.string()),
+      })
+    ),
+    explicitExclusions: z.array(
+      z.object({
+        id: z.string().min(1),
+        category: CategorySchema,
+        statement: z.string().min(1),
+        quote: z.string().nullable(),
+        offsets: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).nullable(),
+      })
+    ),
+    unclearOrPending: z.array(
+      z.object({
+        id: z.string().min(1),
+        category: CategorySchema,
+        statement: z.string().min(1),
+        status: RecordStatusSchema,
+        approvalState: z.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]),
+        flags: z.array(z.string()),
+      })
+    ),
+    manualApprovals: z.array(
+      z.object({
+        id: z.string().min(1),
+        statement: z.string().min(1),
+        approvalState: z.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]),
+        provenance: z.enum(["client_quote", "client_reply", "builder_proposed"]),
+      })
+    ),
+    revisionHistory: z.array(
+      z.object({
+        requirementId: z.string().min(1),
+        versions: z.array(RevisionEntrySchema),
+      })
+    ),
+    acceptanceConditions: z.array(
+      z.object({
+        id: z.string().min(1),
+        requirementId: z.string().min(1),
+        status: z.enum(["proposed", "approved", "rejected"]),
+        given: z.string(),
+        when: z.string(),
+        then: z.string(),
+      })
+    ),
+    trustNotice: z.string().min(1),
+    manifestDigestSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict();
+
+export function migrateWorkspaceSnapshot(raw: unknown) {
+  const v3 = WorkspaceSnapshotSchema.safeParse(raw);
+  if (v3.success) return v3;
+  const v2 = WorkspaceSnapshotV2Schema.safeParse(raw);
+  if (v2.success) {
+    return {
+      success: true as const,
+      data: {
+        ...v2.data,
+        version: 3 as const,
+        uiMode: "expert" as const,
+        conflicts: [],
+        userEdges: [],
+      },
+    };
+  }
+  return v3;
+}
 
 export const ExtractApiInputSchema = z.object({
   text: z.string().min(1).max(8000),

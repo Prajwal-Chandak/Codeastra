@@ -35,6 +35,14 @@ export interface RevisionEntry {
   note: string;
 }
 
+export type VerificationMethod =
+  | "deterministic_gate"
+  | "evidence_recovery"
+  | "hybrid_semantic"
+  | "reply_patch"
+  | "human_edit"
+  | "builder_proposal";
+
 export interface RequirementRecord {
   id: string;
   category: Category;
@@ -43,6 +51,7 @@ export interface RequirementRecord {
   polarity: Polarity;
   source_id?: string;
   source_quote: string | null;
+  clause_text?: string | null;
   reply_source_id?: string | null;
   reply_quote?: string | null;
   reply_offsets?: [number, number] | null;
@@ -53,6 +62,11 @@ export interface RequirementRecord {
   evidence_valid?: boolean;
   semantic_support?: SemanticSupportStatus;
   approval_state?: ApprovalState;
+  verification_method?: VerificationMethod;
+  verification_explanation?: string;
+  recovery_note?: string;
+  superseded_by?: string | null;
+  supersedes?: string | null;
   stale_evidence?: boolean;
   user_edited?: boolean;
   verified?: boolean;
@@ -429,6 +443,7 @@ export type TimelineTrigger =
 
 export interface TimelineSnapshot {
   version: number;
+  versionLabel?: string;
   timestamp: string;
   trigger: TimelineTrigger;
   description: string;
@@ -441,5 +456,206 @@ export interface TimelineSnapshot {
   records: RequirementRecord[];
   resolutions: Record<string, DecisionResolution>;
   acceptanceConditions: AcceptanceCondition[];
+  conflicts?: CrossMessageConflict[];
 }
+
+export type CrossMessageRelationKind =
+  | "new_requirement"
+  | "explicit_replacement"
+  | "conflicting_instruction"
+  | "clarification"
+  | "unresolved_contradiction";
+
+export interface CrossMessageConflict {
+  id: string;
+  originalRecordId: string;
+  originalSourceId: string;
+  originalQuote: string | null;
+  originalStatement: string;
+  replySourceId: string;
+  replyQuote: string;
+  replyOffsets: [number, number] | null;
+  proposedStatement: string;
+  proposedCategory: Category;
+  proposedPolarity: Polarity;
+  relationKind: CrossMessageRelationKind;
+  explanation: string;
+  resolutionStatus:
+    | "unresolved"
+    | "accepted_replacement"
+    | "kept_original"
+    | "clarification_requested";
+}
+
+export interface EvidenceManifestPayload {
+  schemaVersion: "briefready-manifest-v1";
+  projectId: string;
+  snapshotVersion: number;
+  generatedAt: string;
+  includeSources: boolean;
+  sources: Array<{
+    id: string;
+    kind: "original" | "client_reply";
+    label: string;
+    text: string;
+    redacted: boolean;
+  }>;
+  confirmedRequirements: Array<{
+    id: string;
+    category: Category;
+    statement: string;
+    sourceId: string;
+    quote: string | null;
+    offsets: [number, number] | null;
+    replySourceId?: string | null;
+    replyQuote?: string | null;
+    replyOffsets?: [number, number] | null;
+    verificationMethod: VerificationMethod;
+    verificationExplanation: string;
+    approvalState: ApprovalState;
+    acceptanceIds: string[];
+  }>;
+  explicitExclusions: Array<{
+    id: string;
+    category: Category;
+    statement: string;
+    quote: string | null;
+    offsets: [number, number] | null;
+  }>;
+  unclearOrPending: Array<{
+    id: string;
+    category: Category;
+    statement: string;
+    status: RecordStatus;
+    approvalState: ApprovalState;
+    flags: string[];
+  }>;
+  manualApprovals: Array<{
+    id: string;
+    statement: string;
+    approvalState: ApprovalState;
+    provenance: Provenance;
+  }>;
+  revisionHistory: Array<{
+    requirementId: string;
+    versions: RevisionEntry[];
+  }>;
+  acceptanceConditions: Array<{
+    id: string;
+    requirementId: string;
+    status: AcceptanceStatus;
+    given: string;
+    when: string;
+    then: string;
+  }>;
+  trustNotice: string;
+}
+
+export interface EvidenceManifestV1 extends EvidenceManifestPayload {
+  manifestDigestSha256: string;
+}
+
+export interface ManifestVerificationResult {
+  valid: boolean;
+  schemaValid: boolean;
+  digestMatchesEmbedded: boolean;
+  digestMatchesReference: boolean | null;
+  evidenceOffsetsValid: boolean;
+  computedDigestSha256: string | null;
+  embeddedDigestSha256: string | null;
+  issues: string[];
+  summary: string;
+}
+
+export type ProjectNodeType =
+  | "requirement"
+  | "deliverable"
+  | "feature"
+  | "constraint"
+  | "decision"
+  | "question"
+  | "integration"
+  | "responsibility"
+  | "acceptance";
+
+export type ProjectEdgeType =
+  | "DEPENDS_ON"
+  | "ENABLES"
+  | "BLOCKS"
+  | "CONFLICTS_WITH"
+  | "REQUIRES_CLARIFICATION"
+  | "REQUIRES_REVALIDATION"
+  | "TESTED_BY"
+  | "SUPERSEDES";
+
+export interface ProjectGraphNode {
+  id: string;
+  label: string;
+  nodeType: ProjectNodeType;
+  category?: Category;
+  status?: string;
+  refId?: string;
+  provenance: "source_supported" | "rule_inferred" | "user_defined";
+}
+
+export interface ProjectGraphEdge {
+  id: string;
+  from: string;
+  to: string;
+  edgeType: ProjectEdgeType;
+  provenance: "source_supported" | "rule_inferred" | "user_defined";
+  reason: string;
+}
+
+export interface BlastRadiusImpactItem {
+  nodeId: string;
+  label: string;
+  nodeType: ProjectNodeType;
+  hopDistance: number;
+  impactLevel: "direct" | "indirect";
+  dependencyPath: string[];
+  reason: string;
+  actionRequired: "review_required" | "reconfirm_decision" | "revalidate_dod" | "resolve_conflict";
+}
+
+export interface BlastRadiusReport {
+  triggerNodeId: string;
+  triggerLabel: string;
+  changeDescription: string;
+  directImpacts: BlastRadiusImpactItem[];
+  indirectImpacts: BlastRadiusImpactItem[];
+  affectedDeliverables: BlastRadiusImpactItem[];
+  invalidatedAcceptanceIds: string[];
+  decisionsToReconfirm: string[];
+  newlyRelevantQuestionIds: string[];
+  potentialConflicts: string[];
+  cycleDetected: boolean;
+  reportMarkdown: string;
+}
+
+export interface CounterfactualBranch {
+  id: string;
+  optionKey: "A" | "B" | "Not decided" | "Other";
+  label: string;
+  weight: number; // Explicitly uniform/conservative weight, never presented as measured frequency
+  weightBasis: string;
+  activatedDecisions: string[];
+  deactivatedDecisions: string[];
+  followUpQuestionPrompts: string[];
+  remainingUnresolvedCount: number;
+  downstreamReductionValue: number;
+}
+
+export interface CounterfactualQuestionAnalysis {
+  questionId: string;
+  prompt: string;
+  immediateValue: number;
+  expectedDownstreamValue: number;
+  redundancyReduction: number;
+  effort: number;
+  counterfactualUtility: number;
+  branches: CounterfactualBranch[];
+  explanation: string;
+}
+
 

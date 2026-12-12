@@ -4134,6 +4134,7 @@ var RequirementRecordSchema = external_exports.object({
   polarity: PolaritySchema,
   source_id: external_exports.string().min(1).optional(),
   source_quote: external_exports.string().nullable(),
+  clause_text: external_exports.string().nullable().optional(),
   reply_source_id: external_exports.string().nullable().optional(),
   reply_quote: external_exports.string().nullable().optional(),
   reply_offsets: external_exports.tuple([external_exports.number().int().nonnegative(), external_exports.number().int().nonnegative()]).nullable().optional(),
@@ -4144,6 +4145,18 @@ var RequirementRecordSchema = external_exports.object({
   evidence_valid: external_exports.boolean().optional(),
   semantic_support: external_exports.enum(["verified", "partial", "unverified", "mismatch"]).optional(),
   approval_state: external_exports.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]).optional(),
+  verification_method: external_exports.enum([
+    "deterministic_gate",
+    "evidence_recovery",
+    "hybrid_semantic",
+    "reply_patch",
+    "human_edit",
+    "builder_proposal"
+  ]).optional(),
+  verification_explanation: external_exports.string().optional(),
+  recovery_note: external_exports.string().optional(),
+  superseded_by: external_exports.string().nullable().optional(),
+  supersedes: external_exports.string().nullable().optional(),
   stale_evidence: external_exports.boolean().optional(),
   user_edited: external_exports.boolean().optional(),
   verified: external_exports.boolean().optional(),
@@ -4181,8 +4194,53 @@ var AcceptanceConditionSchema = external_exports.object({
   untestableReason: external_exports.string().optional(),
   editedByUser: external_exports.boolean().optional()
 });
+var CrossMessageConflictSchema = external_exports.object({
+  id: external_exports.string().min(1),
+  originalRecordId: external_exports.string().min(1),
+  originalSourceId: external_exports.string().min(1),
+  originalQuote: external_exports.string().nullable(),
+  originalStatement: external_exports.string().min(1),
+  replySourceId: external_exports.string().min(1),
+  replyQuote: external_exports.string().min(1),
+  replyOffsets: external_exports.tuple([external_exports.number().int().nonnegative(), external_exports.number().int().nonnegative()]).nullable(),
+  proposedStatement: external_exports.string().min(1),
+  proposedCategory: CategorySchema,
+  proposedPolarity: PolaritySchema,
+  relationKind: external_exports.enum([
+    "new_requirement",
+    "explicit_replacement",
+    "conflicting_instruction",
+    "clarification",
+    "unresolved_contradiction"
+  ]),
+  explanation: external_exports.string().min(1),
+  resolutionStatus: external_exports.enum([
+    "unresolved",
+    "accepted_replacement",
+    "kept_original",
+    "clarification_requested"
+  ])
+});
+var ProjectGraphEdgeSchema = external_exports.object({
+  id: external_exports.string().min(1),
+  from: external_exports.string().min(1),
+  to: external_exports.string().min(1),
+  edgeType: external_exports.enum([
+    "DEPENDS_ON",
+    "ENABLES",
+    "BLOCKS",
+    "CONFLICTS_WITH",
+    "REQUIRES_CLARIFICATION",
+    "REQUIRES_REVALIDATION",
+    "TESTED_BY",
+    "SUPERSEDES"
+  ]),
+  provenance: external_exports.enum(["source_supported", "rule_inferred", "user_defined"]),
+  reason: external_exports.string().min(1)
+});
 var TimelineSnapshotSchema = external_exports.object({
   version: external_exports.number().int().positive(),
+  versionLabel: external_exports.string().optional(),
   timestamp: external_exports.string(),
   trigger: external_exports.enum([
     "initial",
@@ -4203,9 +4261,10 @@ var TimelineSnapshotSchema = external_exports.object({
   excludedCount: external_exports.number().int().nonnegative(),
   records: external_exports.array(RequirementRecordSchema),
   resolutions: external_exports.record(DecisionResolutionSchema),
-  acceptanceConditions: external_exports.array(AcceptanceConditionSchema)
+  acceptanceConditions: external_exports.array(AcceptanceConditionSchema),
+  conflicts: external_exports.array(CrossMessageConflictSchema).optional()
 });
-var WorkspaceSnapshotSchema = external_exports.object({
+var WorkspaceSnapshotV2Schema = external_exports.object({
   version: external_exports.literal(2),
   engineMode: external_exports.enum(["hybrid", "offline_fallback"]),
   sources: external_exports.array(SourceMessageSchema).min(1),
@@ -4215,10 +4274,112 @@ var WorkspaceSnapshotSchema = external_exports.object({
   editedBriefText: external_exports.string(),
   isBriefManuallyEdited: external_exports.boolean(),
   acceptanceConditions: external_exports.array(AcceptanceConditionSchema),
-  timeline: external_exports.array(TimelineSnapshotSchema).max(20).optional(),
+  timeline: external_exports.array(TimelineSnapshotSchema).max(25).optional(),
   dismissedAssumptionIds: external_exports.array(external_exports.string()).max(30).optional(),
   savedAt: external_exports.string()
 });
+var WorkspaceSnapshotSchema = external_exports.object({
+  version: external_exports.literal(3),
+  uiMode: external_exports.enum(["guided", "expert"]).optional(),
+  engineMode: external_exports.enum(["hybrid", "offline_fallback"]),
+  sources: external_exports.array(SourceMessageSchema).min(1),
+  records: external_exports.array(RequirementRecordSchema),
+  resolutions: external_exports.record(DecisionResolutionSchema),
+  conflicts: external_exports.array(CrossMessageConflictSchema).optional(),
+  userEdges: external_exports.array(ProjectGraphEdgeSchema).optional(),
+  completedChecklistIds: external_exports.record(external_exports.boolean()),
+  editedBriefText: external_exports.string(),
+  isBriefManuallyEdited: external_exports.boolean(),
+  acceptanceConditions: external_exports.array(AcceptanceConditionSchema),
+  timeline: external_exports.array(TimelineSnapshotSchema).max(25).optional(),
+  dismissedAssumptionIds: external_exports.array(external_exports.string()).max(30).optional(),
+  savedAt: external_exports.string()
+});
+var EvidenceManifestSchema = external_exports.object({
+  schemaVersion: external_exports.literal("briefready-manifest-v1"),
+  projectId: external_exports.string().min(1),
+  snapshotVersion: external_exports.number().int().positive(),
+  generatedAt: external_exports.string().min(1),
+  includeSources: external_exports.boolean(),
+  sources: external_exports.array(
+    external_exports.object({
+      id: external_exports.string().min(1),
+      kind: external_exports.enum(["original", "client_reply"]),
+      label: external_exports.string().min(1),
+      text: external_exports.string(),
+      redacted: external_exports.boolean()
+    })
+  ),
+  confirmedRequirements: external_exports.array(
+    external_exports.object({
+      id: external_exports.string().min(1),
+      category: CategorySchema,
+      statement: external_exports.string().min(1),
+      sourceId: external_exports.string().min(1),
+      quote: external_exports.string().nullable(),
+      offsets: external_exports.tuple([external_exports.number().int().nonnegative(), external_exports.number().int().nonnegative()]).nullable(),
+      replySourceId: external_exports.string().nullable().optional(),
+      replyQuote: external_exports.string().nullable().optional(),
+      replyOffsets: external_exports.tuple([external_exports.number().int().nonnegative(), external_exports.number().int().nonnegative()]).nullable().optional(),
+      verificationMethod: external_exports.enum([
+        "deterministic_gate",
+        "evidence_recovery",
+        "hybrid_semantic",
+        "reply_patch",
+        "human_edit",
+        "builder_proposal"
+      ]),
+      verificationExplanation: external_exports.string(),
+      approvalState: external_exports.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]),
+      acceptanceIds: external_exports.array(external_exports.string())
+    })
+  ),
+  explicitExclusions: external_exports.array(
+    external_exports.object({
+      id: external_exports.string().min(1),
+      category: CategorySchema,
+      statement: external_exports.string().min(1),
+      quote: external_exports.string().nullable(),
+      offsets: external_exports.tuple([external_exports.number().int().nonnegative(), external_exports.number().int().nonnegative()]).nullable()
+    })
+  ),
+  unclearOrPending: external_exports.array(
+    external_exports.object({
+      id: external_exports.string().min(1),
+      category: CategorySchema,
+      statement: external_exports.string().min(1),
+      status: RecordStatusSchema,
+      approvalState: external_exports.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]),
+      flags: external_exports.array(external_exports.string())
+    })
+  ),
+  manualApprovals: external_exports.array(
+    external_exports.object({
+      id: external_exports.string().min(1),
+      statement: external_exports.string().min(1),
+      approvalState: external_exports.enum(["unreviewed", "builder_approved", "client_confirmed", "held"]),
+      provenance: external_exports.enum(["client_quote", "client_reply", "builder_proposed"])
+    })
+  ),
+  revisionHistory: external_exports.array(
+    external_exports.object({
+      requirementId: external_exports.string().min(1),
+      versions: external_exports.array(RevisionEntrySchema)
+    })
+  ),
+  acceptanceConditions: external_exports.array(
+    external_exports.object({
+      id: external_exports.string().min(1),
+      requirementId: external_exports.string().min(1),
+      status: external_exports.enum(["proposed", "approved", "rejected"]),
+      given: external_exports.string(),
+      when: external_exports.string(),
+      then: external_exports.string()
+    })
+  ),
+  trustNotice: external_exports.string().min(1),
+  manifestDigestSha256: external_exports.string().regex(/^[0-9a-f]{64}$/)
+}).strict();
 var ExtractApiInputSchema = external_exports.object({
   text: external_exports.string().min(1).max(8e3)
 });
