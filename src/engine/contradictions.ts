@@ -43,6 +43,21 @@ const CONFLICT_CONCEPTS: ConceptMatcher[] = [
     regex: /\b(chatbot|chat\s*bot|live\s+chat|virtual\s+assistant)\b/i,
   },
   {
+    concept: "roles_permissions",
+    category: "features",
+    regex: /\b(admin\s+panel|role[-\s]*based|rbac|staff\s+portal|permissions?|multi[-\s]*tenant|analytics\s+dashboard|dashboard)\b/i,
+  },
+  {
+    concept: "notifications",
+    category: "features",
+    regex: /\b(email\s+notifications?|sms\s+alerts?|reminders?|whatsapp\s+alerts?|slack\s+notifications?)\b/i,
+  },
+  {
+    concept: "inventory_cms",
+    category: "features",
+    regex: /\b(inventory|cms|blog|catalog(?:ue)?|listings?|document\s+upload|portfolio)\b/i,
+  },
+  {
     concept: "scope_pages",
     category: "scope_pages",
     regex: /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[-\s]+pages?\b/i,

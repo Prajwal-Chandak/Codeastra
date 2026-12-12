@@ -17,12 +17,12 @@ interface GuidedStepperBarProps {
   onSelectSection: (sec: "overview" | "evidence" | "scope" | "questions" | "acceptance" | "brief" | "blast" | "reliability") => void;
 }
 
-const STEPS: Array<{ id: GuidedStepSection; step: number; label: string }> = [
-  { id: "evidence", step: 1, label: "Inspect Request & Conflicts" },
-  { id: "scope", step: 2, label: "Explore Scope Ambiguities" },
-  { id: "questions", step: 3, label: "Select Best Clarifications" },
-  { id: "acceptance", step: 4, label: "Review Acceptance Criteria" },
-  { id: "brief", step: 5, label: "Verify & Export Brief" },
+const STEPS: Array<{ id: GuidedStepSection; step: number; label: string; hint: string }> = [
+  { id: "evidence", step: 1, label: "Review Extracted Scope", hint: "Check quotes & resolve contradictions" },
+  { id: "scope", step: 2, label: "Compare Ambiguous Choices", hint: "Preview A vs B options safely" },
+  { id: "questions", step: 3, label: "Pick Client Questions", hint: "Send top questions & record answers" },
+  { id: "acceptance", step: 4, label: "Approve Handover Checks", hint: "Confirm what 'done' means" },
+  { id: "brief", step: 5, label: "Export Verified Brief", hint: "Copy brief & SHA-256 proof" },
 ];
 
 export function GuidedStepperBar({
@@ -60,6 +60,7 @@ export function GuidedStepperBar({
                 key={st.id}
                 type="button"
                 onClick={() => onSelectSection(st.id)}
+                title={st.hint}
                 className="shrink-0 px-2.5 py-1 rounded border text-xs flex items-center gap-1.5 interactive-chip"
                 style={{
                   borderColor: isCurrent ? "var(--teal)" : "var(--rule)",

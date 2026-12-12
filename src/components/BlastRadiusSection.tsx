@@ -88,6 +88,8 @@ export function BlastRadiusSection({
     "Add integrated online payments and refund checkout"
   );
   const [proposedCategory, setProposedCategory] = useState<Category>("payments");
+  const [expandFullDepth, setExpandFullDepth] = useState(false);
+  const [showAllNodes, setShowAllNodes] = useState(false);
   const [previewResult, setPreviewResult] = useState<ReturnType<typeof simulateScopeChange> | null>(
     null
   );
@@ -99,13 +101,18 @@ export function BlastRadiusSection({
 
   const activeGraph = previewResult ? previewResult.simulatedGraph : projectGraph;
 
-  const visibleNodes = useMemo(() => {
+  const { visibleNodes, totalMatchingNodes, isNodeListTruncated } = useMemo(() => {
     const base =
       filterType === "all"
         ? activeGraph.nodes
         : activeGraph.nodes.filter((n) => n.nodeType === filterType);
-    return base.slice(0, 26); // bounded SVG clarity
-  }, [activeGraph.nodes, filterType]);
+    const limit = showAllNodes ? base.length : 26;
+    return {
+      visibleNodes: base.slice(0, limit),
+      totalMatchingNodes: base.length,
+      isNodeListTruncated: !showAllNodes && base.length > 26,
+    };
+  }, [activeGraph.nodes, filterType, showAllNodes]);
 
   const layoutPositions = useMemo(() => {
     const colBuckets = new Map<number, typeof visibleNodes>();
@@ -141,7 +148,7 @@ export function BlastRadiusSection({
     [activeGraph.edges, layoutPositions]
   );
 
-  const handlePreview = () => {
+  const handlePreview = (depthOverride?: number) => {
     if (!proposedStatement.trim()) return;
     const sim = simulateScopeChange(
       {
@@ -155,6 +162,7 @@ export function BlastRadiusSection({
         records,
         resolutions,
         acceptanceConditions,
+        maxDepth: depthOverride ?? (expandFullDepth ? 12 : 4),
       }
     );
     setPreviewResult(sim);
@@ -306,7 +314,7 @@ export function BlastRadiusSection({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handlePreview}
+              onClick={() => handlePreview()}
               className="px-3 py-1.5 rounded border text-xs font-semibold interactive-chip"
               style={{
                 borderColor: "var(--teal)",
@@ -350,7 +358,8 @@ export function BlastRadiusSection({
                 <AlertTriangle className="w-4 h-4" />
                 <span>
                   PREVIEW ONLY — {previewResult.report.directImpacts.length} direct &bull;{" "}
-                  {previewResult.report.indirectImpacts.length} indirect impacts
+                  {previewResult.report.indirectImpacts.length} indirect impacts (depth &le;{" "}
+                  {previewResult.report.maxDepthApplied})
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -376,6 +385,31 @@ export function BlastRadiusSection({
                 </button>
               </div>
             </div>
+
+            {previewResult.report.truncated && (
+              <div
+                className="p-2.5 rounded border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                style={{ backgroundColor: "var(--amber-soft)", borderColor: "var(--amber)" }}
+              >
+                <span>
+                  <strong>Depth truncation notice:</strong> Stopped at hop {previewResult.report.maxDepthApplied};{" "}
+                  {previewResult.report.truncatedNodeCount} deeper reachable node(s) exist (
+                  {previewResult.report.truncatedNodeIds.slice(0, 6).join(", ")}
+                  {previewResult.report.truncatedNodeCount > 6 ? ", ..." : ""}).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandFullDepth(true);
+                    handlePreview(12);
+                  }}
+                  className="px-2 py-1 rounded border font-semibold"
+                  style={{ borderColor: "var(--amber)", backgroundColor: "var(--paper-elevated)" }}
+                >
+                  Expand full depth (12 hops)
+                </button>
+              </div>
+            )}
 
             {previewResult.report.directImpacts.length === 0 &&
             previewResult.report.indirectImpacts.length === 0 ? (
@@ -496,6 +530,23 @@ export function BlastRadiusSection({
             </button>
           </div>
         </div>
+
+        {(isNodeListTruncated || showAllNodes) && (
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
+            <span>
+              Showing {visibleNodes.length} of {totalMatchingNodes} graph nodes
+              {isNodeListTruncated ? " (capped at 26 for readability)" : ""}.
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllNodes((v) => !v)}
+              className="underline"
+              style={{ color: "var(--teal)" }}
+            >
+              {showAllNodes ? "Show compact view (26 nodes)" : `Show all ${totalMatchingNodes} nodes`}
+            </button>
+          </div>
+        )}
 
         <div
           className="overflow-x-auto rounded border p-2"
@@ -710,7 +761,7 @@ export function BlastRadiusSection({
                 </tr>
               </thead>
               <tbody>
-                {activeGraph.edges.slice(0, 30).map((e) => (
+                {(showAllNodes ? activeGraph.edges : activeGraph.edges.slice(0, 30)).map((e) => (
                   <tr key={e.id} className="border-b" style={{ borderColor: "var(--rule)" }}>
                     <td className="py-1 pr-2 font-mono-code">{e.from}</td>
                     <td className="py-1 pr-2 font-mono-code">{e.edgeType}</td>

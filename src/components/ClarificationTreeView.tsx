@@ -90,8 +90,13 @@ export function ClarificationTreeView({ analyses }: ClarificationTreeViewProps) 
               <span className="font-mono-code text-[11px] font-bold">
                 Option {branch.optionKey}
               </span>
-              <span className="text-[10px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-                Prior weight {branch.weight.toFixed(2)} (heuristic)
+              <span
+                className="text-[10px] font-mono-code"
+                style={{ color: branch.resolvesTarget ? "var(--ink-muted)" : "var(--vermilion)" }}
+              >
+                {branch.resolvesTarget
+                  ? `Prior weight ${branch.weight.toFixed(2)} (heuristic)`
+                  : `Prior ${branch.weight.toFixed(2)} · UNRESOLVED`}
               </span>
             </div>
             <div className="font-medium">{branch.label}</div>
@@ -99,6 +104,7 @@ export function ClarificationTreeView({ analyses }: ClarificationTreeViewProps) 
             <div className="text-[11px] space-y-0.5 pt-1 border-t" style={{ borderColor: "var(--rule)" }}>
               <div>
                 <strong>Remaining open:</strong> {branch.remainingUnresolvedCount} decision(s)
+                {!branch.resolvesTarget && " (target stays open until explicit answer provided)"}
               </div>
               {branch.deactivatedDecisions.length > 0 && (
                 <div style={{ color: "var(--teal)" }}>

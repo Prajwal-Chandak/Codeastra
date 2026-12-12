@@ -75,11 +75,11 @@ flowchart TD
 ## 5. Verification Snapshot
 
 - **TypeScript (`npm run typecheck`)**: `0` errors
-- **Vitest (`npm test`)**: `69/69` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 11)
+- **Vitest (`npm test`)**: `73/73` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 15)
 - **Benchmark (`npm run benchmark`)**: `52/52` passed (`100.0%`)
 - **Unseen Real-World Evaluation (`scripts/evaluate-unseen.ts`)**: `12/12` domains passed (healthcare, edtech, B2B, bakery multi-message, legal, fitness, real estate, Hinglish, minimal, contradictory, agency, prompt-injection)
 - **Hostile & Security QA (`scripts/phase3-qa.ts`)**: `10/10` hostile requests passed, `6/6` API failure injections passed, zero secret/localhost leaks in `dist/`
-- **Browser E2E (`vite preview`)**: Desktop (`1280×800`) and Mobile (`390×844`) verified across Dark & Light themes with zero console/runtime errors
+- **Browser E2E (`https://briefready-beta-seven.vercel.app/` & `vite preview`)**: Live `/api/extract` Gemini extraction + offline fallback + all 3 Round 3 improvements verified across Desktop (`1280×800`) and Mobile (`390×844`) with zero console errors
 
 See [TEST_REPORT.md](TEST_REPORT.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ALGORITHMS.md](ALGORITHMS.md) for complete evidence and honest engineering limitations.
 

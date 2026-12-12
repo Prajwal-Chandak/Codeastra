@@ -93,8 +93,13 @@ export function extractFallback(originalText: string): {
     });
   }
 
-  // 3. Explicit negations / exclusions ("no login required", "no payment gateway needed", "without login", "do not need online payments")
-  const negRegex = /\b(?:(?:do\s+not|don't|do\s+n't|never|skip)\s+(?:need|want|require|include)\s+(?:online\s+|customer\s+)?(?:login|payment\s+gateway|payments?|accounts?|auth|authentication|admin|blog|chatbot|analytics)|no\s+(?:login|payment\s+gateway|payments?|accounts?|auth|authentication|admin|blog|chatbot|analytics)(?:\s+(?:required|needed))?|without\s+(?:login|payment\s+gateway|payments?))\b/gi;
+  // 3. Explicit negations / exclusions across domains ("no login required", "do not need online payments", "no analytics dashboard needed")
+  const excludableTargets =
+    "(?:online\\s+payments?|payment\\s+gateway|payments?|customer\\s+accounts?|role\\s+login|user\\s+login|login|accounts?|auth|authentication|admin\\s+panel|admin|analytics\\s+dashboard|dashboard|analytics|appointment\\s+booking|booking|email\\s+notifications?|notifications?|public\\s+listings?|listings?|blog|chatbot|inventory)";
+  const negRegex = new RegExp(
+    `\\b(?:(?:do\\s+not|don't|do\\s+n't|never|skip)\\s+(?:need|want|require|include)\\s+${excludableTargets}|no\\s+${excludableTargets}(?:\\s+(?:required|needed))?|without\\s+${excludableTargets})\\b`,
+    "gi"
+  );
   let nm: RegExpExecArray | null;
   while ((nm = negRegex.exec(text)) !== null) {
     const q = nm[0];

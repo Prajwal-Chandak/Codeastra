@@ -988,6 +988,16 @@ export default function App() {
 
   const handleSaveDecisionResolution = (resolution: DecisionResolution) => {
     if (isReadOnlySnapshot) return;
+    const trimmedAns = resolution.answerText.trim();
+    if (
+      !trimmedAns ||
+      /^(not\s+sure|not\s+decided|unsure|other|tbd)$/i.test(trimmedAns)
+    ) {
+      showToast(
+        `"${trimmedAns || "Empty"}" does not resolve a decision — enter concrete scope or N/A reason.`
+      );
+      return;
+    }
     const nextRes = { ...resolutions, [resolution.decisionId]: resolution };
     setResolutions(nextRes);
     recordSnapshot(
@@ -2040,6 +2050,71 @@ export default function App() {
                       onToggleSimulateHallucination={handleToggleHallucination}
                       onRunPreset={handleRunBreakMePreset}
                     />
+                  )}
+
+                  {/* Guided Mode Friendly Step Navigation Footer */}
+                  {uiMode === "guided" && !focusMode && (
+                    <div
+                      className="no-print mt-5 studio-panel p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      aria-label="Guided step navigation footer"
+                    >
+                      {(() => {
+                        const flow: Array<{ id: StudioSection; label: string }> = [
+                          { id: "evidence", label: "Step 1: Review Extracted Scope" },
+                          { id: "scope", label: "Step 2: Compare Ambiguous Choices" },
+                          { id: "questions", label: "Step 3: Pick Client Questions" },
+                          { id: "acceptance", label: "Step 4: Approve Handover Checks" },
+                          { id: "brief", label: "Step 5: Export Verified Brief" },
+                        ];
+                        const cur = flow.findIndex((f) => f.id === activeSection);
+                        const prevStep = cur > 0 ? flow[cur - 1] : null;
+                        const nextStep = cur >= 0 && cur < flow.length - 1 ? flow[cur + 1] : null;
+                        return (
+                          <>
+                            <div className="flex items-center gap-2">
+                              {prevStep && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSection(prevStep.id)}
+                                  className="px-2.5 py-1.5 rounded border text-xs flex items-center gap-1 interactive-chip"
+                                  style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
+                                >
+                                  <ChevronLeft className="w-3.5 h-3.5" />
+                                  <span>Back</span>
+                                </button>
+                              )}
+                              <span style={{ color: "var(--ink-muted)" }}>
+                                {cur >= 0
+                                  ? `Step ${cur + 1} of 5`
+                                  : "Viewing detail workspace"}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {cur === -1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSection("evidence")}
+                                  className="px-3 py-1.5 rounded border text-xs font-semibold interactive-chip"
+                                  style={{ borderColor: "var(--teal)", color: "var(--teal)" }}
+                                >
+                                  Return to Guided Steps
+                                </button>
+                              )}
+                              {nextStep && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSection(nextStep.id)}
+                                  className="px-3 py-1.5 rounded text-xs font-semibold btn-mint-primary flex items-center gap-1 interactive-chip"
+                                >
+                                  <span>Continue to {nextStep.label}</span>
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
                   )}
                 </div>
 

@@ -159,9 +159,10 @@ export function attemptEvidenceRecovery(
   // Case 1: Vague modifier prefixed deliverable (e.g. "modern website for our restaurant" tagged scope_pages)
   if (failureReason === "vague aesthetic phrase cannot establish page count" && quote) {
     const stripped = quote.replace(VAGUE_MODIFIER_PREFIX, "").trim();
-    const hasDeliverableNoun = /\b(website|site|web\s+app|portal|store|shop|app|dashboard|menu|booking|ordering|form)\b/i.test(
-      stripped
-    );
+    const hasDeliverableNoun =
+      /\b(website|site|web\s+app|portal|store|shop|app|dashboard|menu|booking|ordering|form|showcase|platform|landing\s+page|listing|cms|crm|workflow|tracker|catalog(?:ue)?|intake)\b/i.test(
+        stripped
+      );
     if (stripped.length >= 4 && hasDeliverableNoun) {
       const hits = findExactOccurrences(originalText, stripped);
       if (hits.length === 1) {

@@ -88,6 +88,11 @@ export function generateChangeIntelligenceReport(
   if (report.cycleDetected) {
     lines.push("**Graph Notice:** Cycle detected during traversal — bounded cycle protection prevented infinite loops.");
   }
+  if (report.truncated) {
+    lines.push(
+      `**Depth Truncation Notice:** Traversal stopped at depth ${report.maxDepthApplied}; ${report.truncatedNodeCount} deeper reachable node(s) were not expanded (${report.truncatedNodeIds.join(", ")}). Expand full depth to inspect cascading effects.`
+    );
+  }
 
   lines.push(
     "",
@@ -180,10 +185,18 @@ export function computeBlastRadius(input: {
 
   const items: BlastRadiusImpactItem[] = [];
   const potentialConflicts: string[] = [];
+  const depthBoundaryFrontier: string[] = [];
 
   while (queue.length > 0) {
     const current = queue.shift()!;
-    if (current.hop >= maxDepth) continue;
+    if (current.hop >= maxDepth) {
+      for (const next of adj.get(current.nodeId) ?? []) {
+        if (!visited.has(next.targetId) && input.graph.nodeMap.has(next.targetId)) {
+          depthBoundaryFrontier.push(next.targetId);
+        }
+      }
+      continue;
+    }
 
     for (const next of adj.get(current.nodeId) ?? []) {
       const targetNode = input.graph.nodeMap.get(next.targetId);
@@ -227,6 +240,21 @@ export function computeBlastRadius(input: {
     }
   }
 
+  // Count all reachable deeper nodes beyond maxDepth without silently dropping them
+  const deepReachableSet = new Set<string>();
+  const deepQueue = [...depthBoundaryFrontier];
+  while (deepQueue.length > 0) {
+    const id = deepQueue.shift()!;
+    if (visited.has(id) || deepReachableSet.has(id)) continue;
+    deepReachableSet.add(id);
+    for (const next of adj.get(id) ?? []) {
+      if (!visited.has(next.targetId) && !deepReachableSet.has(next.targetId) && input.graph.nodeMap.has(next.targetId)) {
+        deepQueue.push(next.targetId);
+      }
+    }
+  }
+  const truncatedNodeIds = Array.from(deepReachableSet);
+
   const directImpacts = items.filter((i) => i.impactLevel === "direct");
   const indirectImpacts = items.filter((i) => i.impactLevel === "indirect");
   const affectedDeliverables = items.filter(
@@ -254,6 +282,10 @@ export function computeBlastRadius(input: {
     newlyRelevantQuestionIds,
     potentialConflicts,
     cycleDetected: input.graph.cycles.length > 0,
+    truncated: truncatedNodeIds.length > 0,
+    maxDepthApplied: maxDepth,
+    truncatedNodeIds,
+    truncatedNodeCount: truncatedNodeIds.length,
     reportMarkdown: "",
   };
 
@@ -389,6 +421,7 @@ export function simulateScopeChange(
     resolutions: Record<string, DecisionResolution>;
     acceptanceConditions: AcceptanceCondition[];
     userEdges?: ProjectGraphEdge[];
+    maxDepth?: number;
   }
 ): ScopeSimulationResult {
   const built = buildUpdatedStateFromProposal(proposal, input);
@@ -414,6 +447,7 @@ export function simulateScopeChange(
     changeDescription: proposal.proposedStatement,
     graph: simulatedGraph,
     previousScopeSummary: built.previousSummary,
+    maxDepth: input.maxDepth,
   });
 
   return {

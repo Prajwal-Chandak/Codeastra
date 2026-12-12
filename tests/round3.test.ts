@@ -5,7 +5,7 @@ import { analyzeCrossMessageReply, resolveCrossMessageConflict } from "../src/en
 import { optimizeClarificationsCounterfactual, simulateQuestionBranches } from "../src/engine/counterfactual.ts";
 import { extractFallback } from "../src/engine/fallback.ts";
 import { runGates } from "../src/engine/gate.ts";
-import { buildDefaultProjectGraph } from "../src/engine/graph.ts";
+import { buildDecisionGraph, buildDefaultProjectGraph } from "../src/engine/graph.ts";
 import {
   MANIFEST_TRUST_NOTICE,
   buildEvidenceManifest,
@@ -22,7 +22,7 @@ import {
   diffTimelineSnapshots,
   restoreTimelineSnapshot,
 } from "../src/engine/timeline.ts";
-import type { AcceptanceCondition, DecisionResolution, RequirementRecord, SourceMessage } from "../src/engine/types.ts";
+import type { AcceptanceCondition, DecisionResolution, RankedQuestion, RequirementRecord, SourceMessage } from "../src/engine/types.ts";
 
 describe("Round 3 Phase 1 — Semantic Evidence Firewall & Proof-Carrying Brief", () => {
   it("isolates negation strictly to enclosing clause (prevents sentence bleed across period)", () => {
@@ -510,9 +510,17 @@ describe("Round 3 Phase 3 — Counterfactual Clarification Optimiser", () => {
     const branches = simulateQuestionBranches(q1!, graph, resolvedSet);
     expect(branches).toHaveLength(4);
     expect(branches.map((b) => b.optionKey)).toEqual(["A", "B", "Not decided", "Other"]);
-    expect(branches.every((b) => b.weightBasis.includes("NOT measured probability"))).toBe(true);
+    expect(branches.every((b) => b.weightBasis.includes("NOT empirical probability"))).toBe(true);
 
-    // Branch A prunes downstream checkout/auth, Branch B unlocks them
+    // Other and Not decided must NEVER resolve the decision
+    const notDecidedBranch = branches.find((b) => b.optionKey === "Not decided");
+    const otherBranch = branches.find((b) => b.optionKey === "Other");
+    expect(notDecidedBranch?.resolvesTarget).toBe(false);
+    expect(otherBranch?.resolvesTarget).toBe(false);
+    expect(notDecidedBranch?.downstreamReductionValue).toBe(0);
+    expect(otherBranch?.downstreamReductionValue).toBe(0);
+
+    // Branch A prunes downstream checkout/auth by semantics, Branch B unlocks them
     const branchA = branches[0];
     const branchB = branches[1];
     expect(branchA.deactivatedDecisions.length).toBeGreaterThanOrEqual(1);
@@ -557,5 +565,168 @@ describe("Round 3 Phase 3 — Counterfactual Clarification Optimiser", () => {
     expect(rankAfter.active.some((q) => q.id === "Q1_FLOW")).toBe(false);
     expect(rankAfter.active.some((q) => q.id === "Q5_PAYMENTS")).toBe(true);
     expect(auctionAfter.selectedQuestions.length).toBeLessThanOrEqual(3);
+  });
+
+  it("evaluates branches strictly by semantic answer rules regardless of Option A vs B position", () => {
+    const text = "We need an e-commerce store with online ordering and customer accounts.";
+    const gated = runGates(extractFallback(text).records, text);
+    const graph = buildDefaultProjectGraph(gated.accepted, text);
+    const ranker = rankQuestions(graph);
+    const baseQ1 = ranker.active.find((q) => q.id === "Q1_FLOW")!;
+
+    // Swap option order cleanly: Option A = Full cart & checkout, Option B = WhatsApp manual handoff (no login)
+    const reversedQ: RankedQuestion = {
+      ...baseQ1,
+      options: [
+        "(A) Full cart, online checkout and customer login accounts",
+        "(B) WhatsApp / manual enquiry form with guest only handoff",
+        "Other",
+        "Not sure",
+      ],
+    };
+
+    const branches = simulateQuestionBranches(reversedQ, graph, new Set());
+    expect(branches[0].optionKey).toBe("A");
+    expect(branches[0].activatedDecisions.length).toBeGreaterThanOrEqual(1);
+    expect(branches[0].deactivatedDecisions).toHaveLength(0);
+
+    expect(branches[1].optionKey).toBe("B");
+    expect(branches[1].deactivatedDecisions.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("uses iterative marginal coverage in counterfactual selection so overlapping questions drop rank", () => {
+    const customGraph = buildDecisionGraph(
+      [
+        { id: "D_ROOT", label: "Core Workflow Mode", category: "features", importance: 5, parents: [], resolved: false },
+        { id: "D_PAY", label: "Payment Checkout Rules", category: "payments", importance: 4, parents: ["D_ROOT"], resolved: false },
+        { id: "D_TIMELINE", label: "Target Calendar Date", category: "timeline", importance: 4, parents: [], resolved: false },
+      ],
+      [
+        {
+          id: "Q_ROOT_1",
+          prompt: "How should workflow operate?",
+          options: ["(A) Manual enquiry form", "(B) Full cart & online checkout"],
+          relevance: { D_ROOT: 1.0 },
+          effort: 1.0,
+          targetCategory: "features",
+        },
+        {
+          id: "Q_ROOT_ALT",
+          prompt: "Alternative check on workflow mode?",
+          options: ["(A) WhatsApp offline only", "(B) Full gateway integration"],
+          relevance: { D_ROOT: 0.9 },
+          effort: 1.1,
+          targetCategory: "features",
+        },
+        {
+          id: "Q_TIMELINE",
+          prompt: "What exact target date?",
+          options: ["(A) 15 January", "(B) 30 January"],
+          relevance: { D_TIMELINE: 1.0 },
+          effort: 1.0,
+          targetCategory: "timeline",
+        },
+      ]
+    );
+    const ranker = rankQuestions(customGraph);
+    const cfOpt = optimizeClarificationsCounterfactual({
+      graph: customGraph,
+      ranker,
+      budget: 2,
+      resolvedIds: new Set(),
+    });
+
+    // Must select Q_ROOT_1 and orthogonal Q_TIMELINE for top 2 instead of doubling up Q_ROOT_ALT!
+    expect(cfOpt.recommendedIds).toEqual(["Q_ROOT_1", "Q_TIMELINE"]);
+  });
+
+  it("explicitly reports Blast Radius depth truncation and exposes deeper unexpanded nodes", () => {
+    const nodes = ["A", "B", "C", "D", "E"].map((id) => ({
+      id,
+      label: `Node ${id}`,
+      nodeType: "requirement" as const,
+      provenance: "source_supported" as const,
+    }));
+    const edges = [
+      { id: "e1", from: "A", to: "B", edgeType: "ENABLES" as const, provenance: "source_supported" as const, reason: "step 1" },
+      { id: "e2", from: "B", to: "C", edgeType: "ENABLES" as const, provenance: "source_supported" as const, reason: "step 2" },
+      { id: "e3", from: "C", to: "D", edgeType: "ENABLES" as const, provenance: "source_supported" as const, reason: "step 3" },
+      { id: "e4", from: "D", to: "E", edgeType: "ENABLES" as const, provenance: "source_supported" as const, reason: "step 4" },
+    ];
+    const chainGraph = {
+      nodes,
+      edges,
+      nodeMap: new Map(nodes.map((n) => [n.id, n])),
+      cycles: [],
+    };
+
+    const shallow = computeBlastRadius({
+      triggerNodeId: "A",
+      changeDescription: "Modify A",
+      graph: chainGraph,
+      maxDepth: 2,
+    });
+    expect(shallow.truncated).toBe(true);
+    expect(shallow.maxDepthApplied).toBe(2);
+    expect(shallow.truncatedNodeIds).toEqual(["D", "E"]);
+    expect(shallow.truncatedNodeCount).toBe(2);
+    expect(shallow.reportMarkdown).toContain("Depth Truncation Notice");
+
+    const deep = computeBlastRadius({
+      triggerNodeId: "A",
+      changeDescription: "Modify A",
+      graph: chainGraph,
+      maxDepth: 8,
+    });
+    expect(deep.truncated).toBe(false);
+    expect(deep.truncatedNodeCount).toBe(0);
+    expect(deep.indirectImpacts.map((i) => i.nodeId)).toEqual(["C", "D", "E"]);
+  });
+
+  it("handles semantic evidence recovery & cross-message contradictions across non-restaurant domains", () => {
+    // 1. Legal Intake Portal modifier recovery
+    const legalText = "We need a sleek legal intake portal. We don't need public listings.";
+    const legalCandidate: RequirementRecord = {
+      id: "req_legal_portal",
+      category: "scope_pages",
+      statement: "Legal intake portal deliverable",
+      status: "confirmed",
+      polarity: "required",
+      source_quote: "sleek legal intake portal",
+      offsets: null,
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "yes",
+    };
+    const legalGate = runGates([legalCandidate], legalText);
+    expect(legalGate.quarantined).toHaveLength(0);
+    expect(legalGate.accepted[0].source_quote).toBe("legal intake portal");
+    expect(legalGate.accepted[0].recovery_note).toBe("modifier_separated");
+
+    // 2. B2B SaaS Operations multi-message contradiction (excluded roles/dashboard -> requested roles/dashboard)
+    const saasInit = "Build an internal warehouse inventory tracker. No analytics dashboard needed.";
+    const saasInitialGate = runGates(extractFallback(saasInit).records, saasInit, "src_orig");
+    const saasConflicts = analyzeCrossMessageReply(
+      saasInitialGate.accepted,
+      [
+        {
+          id: "src_orig",
+          kind: "original",
+          label: "Initial spec",
+          text: saasInit,
+          receivedAt: "2026-12-12T00:00:00.000Z",
+        },
+        {
+          id: "src_reply_1",
+          kind: "client_reply",
+          label: "Follow-up",
+          text: "Actually we now need an analytics dashboard and email notifications.",
+          receivedAt: "2026-12-12T02:00:00.000Z",
+        },
+      ],
+      "Actually we now need an analytics dashboard and email notifications.",
+      "src_reply_1"
+    );
+    expect(saasConflicts.some((c) => /analytics dashboard/i.test(c.replyQuote))).toBe(true);
   });
 });

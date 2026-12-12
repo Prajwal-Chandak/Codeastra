@@ -632,6 +632,10 @@ export interface BlastRadiusReport {
   newlyRelevantQuestionIds: string[];
   potentialConflicts: string[];
   cycleDetected: boolean;
+  truncated: boolean;
+  maxDepthApplied: number;
+  truncatedNodeIds: string[];
+  truncatedNodeCount: number;
   reportMarkdown: string;
 }
 
@@ -639,6 +643,7 @@ export interface CounterfactualBranch {
   id: string;
   optionKey: "A" | "B" | "Not decided" | "Other";
   label: string;
+  resolvesTarget: boolean;
   weight: number; // Explicitly uniform/conservative weight, never presented as measured frequency
   weightBasis: string;
   activatedDecisions: string[];

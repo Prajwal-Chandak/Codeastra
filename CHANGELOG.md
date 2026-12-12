@@ -1,6 +1,12 @@
 # BriefReady — Changelog (Round 1 → Round 2 → Round 3)
 
-## Round 3 Final Build (`main`)
+## Round 3 Final Refinement (`main`)
+- **`src/engine/counterfactual.ts`**: Replaced position-based option assumptions and unconditional `targetCategory === "features"` / fixed ID pruning with validated answer-specific semantic rules, enforced explicit non-resolution (`resolvesTarget: false`) on `Other` and `Not decided`, and implemented an iterative greedy marginal-coverage selection loop that discounts covered decisions and downstream child uncertainty after each pick.
+- **`src/engine/blastRadius.ts` & `src/components/BlastRadiusSection.tsx`**: Eliminated silent depth/graph truncation by tracking `truncated`, `maxDepthApplied`, `truncatedNodeIds`, and `truncatedNodeCount` in `BlastRadiusReport` (and Change Intelligence Markdown reports) plus adding explicit UI truncation notices with `Expand full depth (12 hops)` and `Show all nodes` toggles.
+- **`src/engine/fallback.ts`, `src/engine/contradictions.ts`, `src/engine/recovery.ts`**: Expanded cross-domain negation targets, deliverable nouns (legal/CRM/CMS/intake), and non-restaurant contradiction concepts (`roles_permissions`, `notifications`, `inventory_cms`).
+- **`src/components/GuidedStepperBar.tsx`, `src/components/ClarificationTreeView.tsx`, `src/App.tsx`**: Improved plain-English Guided Mode labels, added an inline bottom step progression footer (`Step 1 of 5` + `Continue to Step N`), blocked ambiguous `"Not sure"`/`"Other"` entries in the DAG resolver, and added 4 regression tests in `tests/round3.test.ts` (total 73/73 passing).
+
+## Round 3 Core Build (`1d27d5d` .. `f7b1aec`)
 
 ### Phase 1 — Semantic Evidence Firewall & Proof-Carrying Brief (`1d27d5d`)
 - Added `src/engine/recovery.ts`: clause/contrastive segmentation preventing period negation bleed plus 7-step deterministic evidence recovery (modifier separation, punctuation trimming, unique-context repeated-quote disambiguation).
