@@ -8,6 +8,7 @@ import {
   Copy,
   FileText,
   FlaskConical,
+  GitBranch,
   HelpCircle,
   LayoutDashboard,
   Moon,
@@ -25,20 +26,25 @@ import { AcceptanceSection } from "./components/AcceptanceSection";
 import { BriefTab } from "./components/BriefTab";
 import { CommandPalette } from "./components/CommandPalette";
 import { EvidenceTab } from "./components/EvidenceTab";
-import { OverviewSection } from "./components/OverviewSection";
+import { GuidedStepperBar } from "./components/GuidedStepperBar";
 import { PaperDocumentPane } from "./components/PaperDocumentPane";
 import { QuestionsTab } from "./components/QuestionsTab";
 import { ReliabilitySection } from "./components/ReliabilitySection";
 import { RightInspectorPane } from "./components/RightInspectorPane";
-import { ScopeLabTab } from "./components/ScopeLabTab";
 import { Screen0Intake, type AnalysisStage } from "./components/Screen0Intake";
 import { buildQuestionFromAssumption, detectSilentAssumptions } from "./engine/assumptions";
 import { runAssumptionAuction } from "./engine/auction";
+import { applyScopeChange, type ScopeChangeProposal } from "./engine/blastRadius";
 import {
   SIMULATED_HALLUCINATION_RECORD,
   type BreakMePreset,
 } from "./engine/breakme";
 import { compileBrief } from "./engine/compile";
+import {
+  analyzeCrossMessageReply,
+  resolveCrossMessageConflict,
+  type ConflictResolutionAction,
+} from "./engine/contradictions";
 import { compileAcceptanceConditions } from "./engine/dod";
 import { extractFallback } from "./engine/fallback";
 import {
@@ -52,19 +58,23 @@ import {
 import { buildDecisionGraph, buildDefaultProjectGraph, findAffectedDecisionIds } from "./engine/graph";
 import { applyApprovedPatches, proposeClientReplyPatches } from "./engine/patch";
 import { maskPiiBeforeSend, restorePiiTokens } from "./engine/pii";
+import { buildProjectDependencyGraph } from "./engine/projectGraph";
 import { runVaguenessRadar } from "./engine/radar";
 import { recomputeWithResolved } from "./engine/rank";
 import { computeReadiness } from "./engine/readiness";
-import { LlmExtractionSchema, WorkspaceSnapshotSchema } from "./engine/schema";
+import { LlmExtractionSchema, migrateWorkspaceSnapshot } from "./engine/schema";
 import { generateScenarios, proposeFromScenarioChoice } from "./engine/simulator";
-import { createTimelineSnapshot } from "./engine/timeline";
+import { createTimelineSnapshot, restoreTimelineSnapshot } from "./engine/timeline";
 import type {
   AcceptanceCondition,
   AmbiguityCandidate,
+  BlastRadiusReport,
   Category,
+  CrossMessageConflict,
   DecisionNode,
   DecisionResolution,
   LlmExtractionResult,
+  ProjectGraphEdge,
   ProposedPatch,
   QuarantinedRecord,
   QuestionTemplate,
@@ -79,6 +89,15 @@ import type {
 const BreakMePanel = lazy(() =>
   import("./components/BreakMePanel").then((m) => ({ default: m.BreakMePanel }))
 );
+const OverviewSection = lazy(() =>
+  import("./components/OverviewSection").then((m) => ({ default: m.OverviewSection }))
+);
+const BlastRadiusSection = lazy(() =>
+  import("./components/BlastRadiusSection").then((m) => ({ default: m.BlastRadiusSection }))
+);
+const ScopeLabTab = lazy(() =>
+  import("./components/ScopeLabTab").then((m) => ({ default: m.ScopeLabTab }))
+);
 
 export type StudioSection =
   | "overview"
@@ -87,6 +106,7 @@ export type StudioSection =
   | "questions"
   | "acceptance"
   | "brief"
+  | "blast"
   | "reliability";
 
 type MobilePane = "sources" | "workspace" | "inspector";
@@ -108,7 +128,12 @@ export default function App() {
   });
 
   // Studio Chrome & Layout State
-  const [activeSection, setActiveSection] = useState<StudioSection>("overview");
+  const [uiMode, setUiMode] = useState<"guided" | "expert">("guided");
+  const [activeSection, setActiveSection] = useState<StudioSection>("evidence");
+  const [intakeFollowUpText, setIntakeFollowUpText] = useState("");
+  const [followUpDraft, setFollowUpDraft] = useState("");
+  const [conflicts, setConflicts] = useState<CrossMessageConflict[]>([]);
+  const [userEdges, setUserEdges] = useState<ProjectGraphEdge[]>([]);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [showLeftSource, setShowLeftSource] = useState(true);
   const [wideSourcePane, setWideSourcePane] = useState(false);
@@ -206,23 +231,27 @@ export default function App() {
       if (e.key === "3") setActiveSection("scope");
       if (e.key === "4") setActiveSection("questions");
       if (e.key === "5") setActiveSection("acceptance");
-      if (e.key === "6") setActiveSection("brief");
-      if (e.key === "7") setActiveSection("reliability");
+      if (e.key === "6") setActiveSection("blast");
+      if (e.key === "7") setActiveSection("brief");
+      if (e.key === "8") setActiveSection("reliability");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [screen, commandPaletteOpen]);
 
-  // Opt-in localStorage persistence
+  // Opt-in localStorage persistence (v3 schema)
   useEffect(() => {
     if (!saveLocallyOptIn || screen !== "workbench") return;
     try {
       const payload = {
-        version: 2 as const,
+        version: 3 as const,
+        uiMode,
         engineMode,
         sources,
         records,
         resolutions,
+        conflicts,
+        userEdges,
         completedChecklistIds,
         editedBriefText,
         isBriefManuallyEdited,
@@ -239,10 +268,13 @@ export default function App() {
   }, [
     saveLocallyOptIn,
     screen,
+    uiMode,
     engineMode,
     sources,
     records,
     resolutions,
+    conflicts,
+    userEdges,
     completedChecklistIds,
     editedBriefText,
     isBriefManuallyEdited,
@@ -255,7 +287,7 @@ export default function App() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const parsed = WorkspaceSnapshotSchema.safeParse(JSON.parse(raw));
+      const parsed = migrateWorkspaceSnapshot(JSON.parse(raw));
       if (!parsed.success) {
         localStorage.removeItem(STORAGE_KEY);
         setHasLocalSavedData(false);
@@ -263,12 +295,15 @@ export default function App() {
         return;
       }
       const snap = parsed.data;
+      setUiMode(snap.uiMode ?? "guided");
       setEngineMode(snap.engineMode);
       setSources(snap.sources);
       setActiveSourceId(snap.sources[0]?.id ?? "src_orig");
       setInputText(snap.sources[0]?.text ?? "");
       setRecords(ensureUniqueRecordIds(snap.records));
       setResolutions(snap.resolutions);
+      setConflicts(snap.conflicts ?? []);
+      setUserEdges(snap.userEdges ?? []);
       setCompletedChecklistIds(snap.completedChecklistIds);
       setEditedBriefText(snap.editedBriefText);
       setIsBriefManuallyEdited(snap.isBriefManuallyEdited);
@@ -280,7 +315,7 @@ export default function App() {
       setInspectingSnapshotVersion(null);
       setSaveLocallyOptIn(true);
       setScreen("workbench");
-      setActiveSection("overview");
+      setActiveSection(snap.uiMode === "expert" ? "overview" : "evidence");
       showToast("Restored validated local workspace");
     } catch {
       setErrorBanner("Could not restore saved draft.");
@@ -391,10 +426,63 @@ export default function App() {
     [originalSourceText, displayRecords, scenarios, graph, dismissedAssumptionIds, queuedAssumptionIds]
   );
 
+  const projectGraph = useMemo(
+    () =>
+      buildProjectDependencyGraph({
+        originalText: originalSourceText,
+        records: displayRecords,
+        decisionGraph: graph,
+        rankedQuestions: [...ranker.active, ...ranker.suppressed],
+        acceptanceConditions: displayAcceptance,
+        userEdges,
+      }),
+    [originalSourceText, displayRecords, graph, ranker.active, ranker.suppressed, displayAcceptance, userEdges]
+  );
+
   const auctionSummary = useMemo(
     () => runAssumptionAuction(ranker, graph, auctionBudget, resolvedDecisionIdSet),
     [ranker, graph, auctionBudget, resolvedDecisionIdSet]
   );
+
+  const nextBestAction = useMemo(() => {
+    const openConflicts = conflicts.filter((c) => c.resolutionStatus === "unresolved").length;
+    if (openConflicts > 0) {
+      return {
+        label: `Resolve ${openConflicts} cross-message conflict${openConflicts > 1 ? "s" : ""}`,
+        section: "evidence" as const,
+      };
+    }
+    if (quarantined.length > 0) {
+      return {
+        label: `Review ${quarantined.length} blocked claim${quarantined.length > 1 ? "s" : ""}`,
+        section: "reliability" as const,
+      };
+    }
+    const openP0 = ranker.active.find((q) => q.tier === "P0");
+    if (openP0) {
+      return {
+        label: `Answer ${openP0.id} (${openP0.tier})`,
+        section: "questions" as const,
+      };
+    }
+    if (scenarios.length > 0 && ranker.active.length > 0) {
+      return {
+        label: "Compare scope paths in Lab",
+        section: "scope" as const,
+      };
+    }
+    const pendingDod = displayAcceptance.filter((a) => a.status === "proposed" || a.needsReview).length;
+    if (pendingDod > 0) {
+      return {
+        label: `Approve ${pendingDod} acceptance condition${pendingDod > 1 ? "s" : ""}`,
+        section: "acceptance" as const,
+      };
+    }
+    return {
+      label: "Verify & export final brief",
+      section: "brief" as const,
+    };
+  }, [conflicts, quarantined.length, ranker.active, scenarios.length, displayAcceptance]);
 
   // Sync live DoD acceptance conditions on live record edits
   useEffect(() => {
@@ -490,13 +578,35 @@ export default function App() {
       };
       const initDod = compileAcceptanceConditions(gate.accepted);
 
-      setSources([origSrc]);
+      const initialSources: SourceMessage[] = [origSrc];
+      let initialConflicts: CrossMessageConflict[] = [];
+      if (intakeFollowUpText.trim()) {
+        const replySrc: SourceMessage = {
+          id: "src_reply_1",
+          kind: "client_reply",
+          label: "Follow-Up Client Reply",
+          text: intakeFollowUpText.trim(),
+          receivedAt: new Date().toISOString(),
+        };
+        initialSources.push(replySrc);
+        initialConflicts = analyzeCrossMessageReply(
+          gate.accepted,
+          initialSources,
+          replySrc.text,
+          replySrc.id
+        );
+      }
+
+      setSources(initialSources);
       setActiveSourceId("src_orig");
       setBaseCandidates(candidates);
       setAiExtraction(llmMeta ?? null);
       setAmbiguities(ambiguityList);
       setRecords(gate.accepted);
       setQuarantined(gate.quarantined);
+      setConflicts(initialConflicts);
+      setUserEdges([]);
+      setFollowUpDraft("");
       setEngineMode(mode);
       setResolutions({});
       setExtraAssumptionNodes([]);
@@ -537,7 +647,7 @@ export default function App() {
         })
       );
     },
-    []
+    [intakeFollowUpText]
   );
 
   const runLocalOnly = useCallback(
@@ -1021,8 +1131,103 @@ export default function App() {
     }
   };
 
+  const handleAnalyzeFollowUp = () => {
+    if (isReadOnlySnapshot || !followUpDraft.trim()) return;
+    const replyNum = sources.filter((s) => s.kind === "client_reply").length + 1;
+    const replyId = `src_reply_${replyNum}`;
+    const replySrc: SourceMessage = {
+      id: replyId,
+      kind: "client_reply",
+      label: `Client Reply #${replyNum}`,
+      text: followUpDraft.trim(),
+      receivedAt: new Date().toISOString(),
+    };
+    const nextSources = [...sources, replySrc];
+    const detected = analyzeCrossMessageReply(records, nextSources, replySrc.text, replyId);
+    setSources(nextSources);
+    setActiveSourceId(replyId);
+    setFollowUpDraft("");
+    if (detected.length > 0) {
+      setConflicts((prev) => [...prev, ...detected]);
+      showToast(`Detected ${detected.length} cross-message change/contradiction(s)`);
+    } else {
+      showToast("Saved follow-up reply (no direct contradiction found)");
+    }
+  };
+
+  const handleResolveConflict = (conflictId: string, action: ConflictResolutionAction) => {
+    if (isReadOnlySnapshot) return;
+    const resolvedOut = resolveCrossMessageConflict(records, conflicts, conflictId, action);
+    setRecords(resolvedOut.updatedRecords);
+    setConflicts(resolvedOut.updatedConflicts);
+    const nextDod = compileAcceptanceConditions(resolvedOut.updatedRecords, acceptanceConditions);
+    recordSnapshot(
+      "reply_patched",
+      `Conflict resolution (${action.replace(/_/g, " ")}) for ${conflictId}`,
+      resolvedOut.updatedRecords,
+      resolutions,
+      nextDod,
+      originalSourceText
+    );
+    showToast(`Conflict resolved: ${action.replace(/_/g, " ")}`);
+  };
+
+  const handleApplyScopeChange = (proposal: ScopeChangeProposal, report: BlastRadiusReport) => {
+    if (isReadOnlySnapshot) return;
+    const res = applyScopeChange(proposal, {
+      originalText: originalSourceText,
+      records,
+      resolutions,
+      acceptanceConditions,
+      userEdges,
+    });
+    if (res.alreadyApplied) {
+      showToast("Change is already reflected in workspace (no duplicate created)");
+      return;
+    }
+    setRecords(res.records);
+    setResolutions(res.resolutions);
+    setAcceptanceConditions(res.acceptanceConditions);
+    recordSnapshot(
+      "requirement_edited",
+      `Blast Radius applied (${report.triggerLabel}): ${proposal.proposedStatement}`,
+      res.records,
+      res.resolutions,
+      res.acceptanceConditions,
+      originalSourceText
+    );
+    showToast(
+      `Applied change (${report.directImpacts.length} direct, ${report.invalidatedAcceptanceIds.length} DoD flagged for review)`
+    );
+  };
+
+  const handleAddUserEdge = (edge: ProjectGraphEdge) => {
+    setUserEdges((prev) => [...prev, edge]);
+    showToast(`Added dependency edge: ${edge.from} -> ${edge.to}`);
+  };
+
+  const handleRestoreSnapshot = (version: number) => {
+    const target = timeline.find((s) => s.version === version);
+    if (!target) return;
+    const restored = restoreTimelineSnapshot({
+      targetSnap: target,
+      currentTimeline: timeline,
+      currentReadiness: readiness,
+    });
+    setRecords(restored.restoredRecords);
+    setResolutions(restored.restoredResolutions);
+    setAcceptanceConditions(restored.restoredAcceptance);
+    setTimeline(restored.nextTimeline);
+    setInspectingSnapshotVersion(null);
+    showToast(`Restored state from v${version} as v${restored.nextTimeline[restored.nextTimeline.length - 1].version}`);
+  };
+
   const handleClearWorkspace = () => {
     setInputText("");
+    setIntakeFollowUpText("");
+    setFollowUpDraft("");
+    setConflicts([]);
+    setUserEdges([]);
     setSources([
       { id: "src_orig", kind: "original", label: "Original Request", text: "", receivedAt: "" },
     ]);
@@ -1065,8 +1270,9 @@ export default function App() {
     { id: "scope", label: "Scope Lab", key: "3", Icon: FlaskConical, count: scenarios.length },
     { id: "questions", label: "Clarifications", key: "4", Icon: HelpCircle, count: ranker.active.length },
     { id: "acceptance", label: "Acceptance", key: "5", Icon: CheckSquare, count: displayAcceptance.length },
-    { id: "brief", label: "Final Brief", key: "6", Icon: FileText },
-    { id: "reliability", label: "Reliability Lab", key: "7", Icon: ShieldAlert, count: quarantined.length },
+    { id: "blast", label: "Blast Radius", key: "6", Icon: GitBranch, count: projectGraph.edges.length },
+    { id: "brief", label: "Final Brief", key: "7", Icon: FileText },
+    { id: "reliability", label: "Reliability Lab", key: "8", Icon: ShieldAlert, count: quarantined.length },
   ];
 
   return (
@@ -1213,6 +1419,8 @@ export default function App() {
             <Screen0Intake
               text={inputText}
               onChangeText={setInputText}
+              followUpText={intakeFollowUpText}
+              onChangeFollowUpText={setIntakeFollowUpText}
               maskPii={maskPii}
               onToggleMaskPii={setMaskPii}
               isAnalyzing={isAnalyzing}
@@ -1300,6 +1508,29 @@ export default function App() {
 
               {/* Studio Bar Controls */}
               <div className="flex items-center gap-1.5">
+                {/* Guided vs Expert Mode Toggle */}
+                <div
+                  className="inline-flex rounded border p-0.5 text-[11px]"
+                  style={{ borderColor: "var(--rule)", backgroundColor: "var(--desk-bg)" }}
+                  role="group"
+                  aria-label="Workspace mode"
+                >
+                  {(["guided", "expert"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setUiMode(m)}
+                      className="px-2 py-0.5 rounded font-semibold capitalize transition-colors"
+                      style={{
+                        backgroundColor: uiMode === m ? "var(--teal-soft)" : "transparent",
+                        color: uiMode === m ? "var(--teal)" : "var(--ink-muted)",
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setCommandPaletteOpen(true)}
@@ -1485,10 +1716,26 @@ export default function App() {
             </div>
           </header>
 
+          {/* Guided Mode 5-Step Bar + Next Best Action */}
+          {uiMode === "guided" && !focusMode && (
+            <GuidedStepperBar
+              activeSection={activeSection}
+              nextBestAction={nextBestAction}
+              unresolvedConflictCount={conflicts.filter((c) => c.resolutionStatus === "unresolved").length}
+              quarantinedCount={quarantined.length}
+              openQuestionsCount={ranker.active.length}
+              pendingDoDCount={displayAcceptance.filter((a) => a.status === "proposed" || a.needsReview).length}
+              onSelectSection={(sec) => {
+                setActiveSection(sec);
+                setMobilePane("workspace");
+              }}
+            />
+          )}
+
           {/* Fluid Adaptive Studio Shell */}
           <div className="flex-1 flex max-w-[1600px] mx-auto w-full pb-16 lg:pb-0">
             {/* Collapsible Left Navigation Rail (Desktop lg+) */}
-            {!focusMode && (
+            {!focusMode && uiMode === "expert" && (
               <nav
                 className={`no-print hidden lg:flex flex-col border-r shrink-0 transition-all duration-150 ${
                   railCollapsed ? "w-14" : "w-52"
@@ -1608,37 +1855,46 @@ export default function App() {
                   } ${mobilePane === "workspace" ? "block" : "hidden lg:block"}`}
                 >
                   {activeSection === "overview" && (
-                    <OverviewSection
-                      readiness={readiness}
-                      records={displayRecords}
-                      quarantined={quarantined}
-                      ranker={ranker}
-                      timeline={timeline}
-                      inspectingSnapshotVersion={inspectingSnapshotVersion}
-                      onInspectSnapshot={setInspectingSnapshotVersion}
-                      onClearHistory={() => {
-                        setInspectingSnapshotVersion(null);
-                        setTimeline(
-                          createTimelineSnapshot({
-                            trigger: "initial",
-                            description: "Cleared history — current live baseline",
-                            records,
-                            resolutions,
-                            acceptanceConditions,
-                            readiness,
-                            previous: [],
-                          })
-                        );
-                        showToast("Timeline history cleared");
-                      }}
-                      onNavigate={(sec) => setActiveSection(sec)}
-                    />
+                    <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Overview...</div>}>
+                      <OverviewSection
+                        readiness={readiness}
+                        records={displayRecords}
+                        quarantined={quarantined}
+                        ranker={ranker}
+                        timeline={timeline}
+                        inspectingSnapshotVersion={inspectingSnapshotVersion}
+                        onInspectSnapshot={setInspectingSnapshotVersion}
+                        onRestoreSnapshot={handleRestoreSnapshot}
+                        onClearHistory={() => {
+                          setInspectingSnapshotVersion(null);
+                          setTimeline(
+                            createTimelineSnapshot({
+                              trigger: "initial",
+                              description: "Cleared history — current live baseline",
+                              records,
+                              resolutions,
+                              acceptanceConditions,
+                              readiness,
+                              previous: [],
+                            })
+                          );
+                          showToast("Timeline history cleared");
+                        }}
+                        onNavigate={(sec) => setActiveSection(sec)}
+                      />
+                    </Suspense>
                   )}
 
                   {activeSection === "evidence" && (
                     <EvidenceTab
                       records={displayRecords}
                       quarantined={quarantined}
+                      acceptanceConditions={displayAcceptance}
+                      conflicts={conflicts}
+                      onResolveConflict={handleResolveConflict}
+                      followUpDraft={followUpDraft}
+                      onChangeFollowUpDraft={setFollowUpDraft}
+                      onAnalyzeFollowUp={handleAnalyzeFollowUp}
                       ambiguities={ambiguities}
                       assumptions={silentAssumptions}
                       readOnly={isReadOnlySnapshot}
@@ -1653,11 +1909,13 @@ export default function App() {
                   )}
 
                   {activeSection === "scope" && (
-                    <ScopeLabTab
-                      scenarios={scenarios}
-                      readOnly={isReadOnlySnapshot}
-                      onResolveWithChoice={handleResolveSimulatorChoice}
-                    />
+                    <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Scope Collision Lab...</div>}>
+                      <ScopeLabTab
+                        scenarios={scenarios}
+                        readOnly={isReadOnlySnapshot}
+                        onResolveWithChoice={handleResolveSimulatorChoice}
+                      />
+                    </Suspense>
                   )}
 
                   {activeSection === "questions" && (
@@ -1712,8 +1970,27 @@ export default function App() {
                     />
                   )}
 
+                  {activeSection === "blast" && (
+                    <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Blast Radius & Graph...</div>}>
+                      <BlastRadiusSection
+                        originalText={originalSourceText}
+                        records={displayRecords}
+                        resolutions={displayResolutions}
+                        acceptanceConditions={displayAcceptance}
+                        projectGraph={projectGraph}
+                        userEdges={userEdges}
+                        readOnly={isReadOnlySnapshot}
+                        onApplyScopeChange={handleApplyScopeChange}
+                        onAddUserEdge={handleAddUserEdge}
+                        onCopyText={handleCopyText}
+                      />
+                    </Suspense>
+                  )}
+
                   {activeSection === "brief" && (
                     <BriefTab
+                      sources={sources}
+                      snapshotVersion={timeline[timeline.length - 1]?.version ?? 1}
                       records={displayRecords}
                       compiled={compiled}
                       editedBriefText={editedBriefText}
@@ -1773,6 +2050,7 @@ export default function App() {
                     <RightInspectorPane
                       selectedRecord={selectedRecord}
                       quarantined={quarantined}
+                      acceptanceConditions={displayAcceptance}
                       readOnly={isReadOnlySnapshot}
                       onConfirmRecord={handleConfirmRecord}
                       onHoldRecord={handleHoldRecord}

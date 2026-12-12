@@ -19,10 +19,14 @@ import {
   type Category,
   type CompiledBriefOutput,
   type RequirementRecord,
+  type SourceMessage,
 } from "../engine/types";
+import { ManifestVerifierModal } from "./ManifestVerifierModal";
 import { StatusStamp, type StampKind } from "./StatusStamp";
 
 interface BriefTabProps {
+  sources: SourceMessage[];
+  snapshotVersion: number;
   records: RequirementRecord[];
   compiled: CompiledBriefOutput;
   editedBriefText: string;
@@ -52,6 +56,8 @@ function stampFor(r: RequirementRecord): StampKind {
 }
 
 export function BriefTab({
+  sources,
+  snapshotVersion,
   records,
   compiled,
   editedBriefText,
@@ -432,6 +438,15 @@ export function BriefTab({
           ))}
         </div>
       </div>
+
+      {/* Proof-Carrying Brief & Manifest Integrity Verifier */}
+      <ManifestVerifierModal
+        sources={sources}
+        records={records}
+        acceptanceConditions={acceptanceConditions}
+        snapshotVersion={snapshotVersion}
+        onCopyText={onCopyText}
+      />
     </div>
   );
 }

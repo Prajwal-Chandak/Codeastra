@@ -4,6 +4,7 @@ import {
   Eye,
   FileText,
   FlaskConical,
+  GitBranch,
   HelpCircle,
   LayoutDashboard,
   Maximize2,
@@ -41,6 +42,7 @@ interface CommandPaletteProps {
       | "questions"
       | "acceptance"
       | "brief"
+      | "blast"
       | "reliability"
   ) => void;
   onSelectRecord: (id: string) => void;
@@ -121,6 +123,15 @@ export function CommandPalette({
           keywords: "clarifications questions auction budget graph reply",
           Icon: HelpCircle,
           run: () => onNavigateSection("questions"),
+        },
+        {
+          id: "nav_blast",
+          group: "Navigation",
+          label: "Go to Blast Radius & Dependency Graph",
+          hint: "6",
+          keywords: "blast radius impact simulation dependency graph rework",
+          Icon: GitBranch,
+          run: () => onNavigateSection("blast"),
         },
         {
           id: "nav_acceptance",

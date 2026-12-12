@@ -27,6 +27,8 @@ export type AnalysisStage =
 interface Screen0IntakeProps {
   text: string;
   onChangeText: (val: string) => void;
+  followUpText: string;
+  onChangeFollowUpText: (val: string) => void;
   maskPii: boolean;
   onToggleMaskPii: (val: boolean) => void;
   isAnalyzing: boolean;
@@ -54,6 +56,8 @@ const ANALYSIS_STAGES: Array<{ id: AnalysisStage; label: string }> = [
 export function Screen0Intake({
   text,
   onChangeText,
+  followUpText,
+  onChangeFollowUpText,
   maskPii,
   onToggleMaskPii,
   isAnalyzing,
@@ -70,6 +74,7 @@ export function Screen0Intake({
   onNotify,
 }: Screen0IntakeProps) {
   const [showRadarPreview, setShowRadarPreview] = useState(true);
+  const [showFollowUpBox, setShowFollowUpBox] = useState(false);
   const radar = useMemo(() => runVaguenessRadar(text), [text]);
   const charCount = text.length;
   const overLimit = charCount > 8000;
@@ -293,6 +298,36 @@ export function Screen0Intake({
             Input exceeds the 8,000-character limit. Shorten before running online analysis.
           </div>
         )}
+
+        {/* Optional Follow-Up Client Reply Input for Cross-Message Contradiction Check */}
+        <div className="px-4 pb-2.5">
+          <button
+            type="button"
+            onClick={() => setShowFollowUpBox((v) => !v)}
+            className="text-[11px] font-mono-code hover:underline"
+            style={{ color: "var(--ink-muted)" }}
+          >
+            {showFollowUpBox
+              ? "Hide optional follow-up message"
+              : "+ Attach optional follow-up client reply (contradiction check)"}
+          </button>
+          {showFollowUpBox && (
+            <textarea
+              rows={2}
+              value={followUpText}
+              onChange={(e) => onChangeFollowUpText(e.target.value)}
+              disabled={isAnalyzing}
+              placeholder='Optional later client reply — e.g. "Actually we now want UPI payments on checkout."'
+              aria-label="Optional follow-up client reply"
+              className="mt-1.5 w-full p-2.5 rounded border text-xs resize-y"
+              style={{
+                backgroundColor: "var(--paper-bg)",
+                borderColor: "var(--rule)",
+                color: "var(--ink)",
+              }}
+            />
+          )}
+        </div>
 
         {renderLiveHighlightedPreview()}
 

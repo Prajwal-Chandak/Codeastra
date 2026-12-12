@@ -1,10 +1,12 @@
-import { Check, History, PauseCircle, ShieldAlert, ShieldCheck, X } from "lucide-react";
-import type { QuarantinedRecord, RequirementRecord } from "../engine/types";
+import { Check, PauseCircle, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import type { AcceptanceCondition, QuarantinedRecord, RequirementRecord } from "../engine/types";
+import { EvidencePassportPanel } from "./EvidencePassportPanel";
 import { StatusStamp, type StampKind } from "./StatusStamp";
 
 interface RightInspectorPaneProps {
   selectedRecord: RequirementRecord | null;
   quarantined: QuarantinedRecord[];
+  acceptanceConditions: AcceptanceCondition[];
   readOnly: boolean;
   onConfirmRecord: (id: string) => void;
   onHoldRecord: (id: string) => void;
@@ -21,6 +23,7 @@ function getStampKind(rec: RequirementRecord): StampKind {
 export function RightInspectorPane({
   selectedRecord,
   quarantined,
+  acceptanceConditions,
   readOnly,
   onConfirmRecord,
   onHoldRecord,
@@ -70,31 +73,11 @@ export function RightInspectorPane({
             {selectedRecord.statement}
           </p>
 
-          <div
-            className="p-2.5 rounded border space-y-1.5"
-            style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}
-          >
-            <div className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-              Source ({selectedRecord.source_id ?? "src_orig"}):
-            </div>
-            <div className="font-serif-paper italic text-xs" style={{ color: "var(--ink-secondary)" }}>
-              {selectedRecord.source_quote
-                ? `"${selectedRecord.source_quote}"`
-                : "No quote (missing decision)"}
-            </div>
-            <div className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-              Offsets:{" "}
-              {selectedRecord.offsets
-                ? `[${selectedRecord.offsets[0]}..${selectedRecord.offsets[1]}]`
-                : "null"}{" "}
-              &bull; Semantic: {selectedRecord.semantic_support ?? "unverified"}
-            </div>
-            {selectedRecord.stale_evidence && (
-              <div className="text-[11px] font-mono-code" style={{ color: "var(--vermilion)" }}>
-                Stale quote: invalidated after user edit
-              </div>
-            )}
-          </div>
+          <EvidencePassportPanel
+            record={selectedRecord}
+            acceptanceConditions={acceptanceConditions}
+            compact
+          />
 
           {!readOnly && (
             <div className="flex gap-1.5">
@@ -128,28 +111,6 @@ export function RightInspectorPane({
                 <PauseCircle className="w-3 h-3" />
                 <span>Hold</span>
               </button>
-            </div>
-          )}
-
-          {selectedRecord.edit_history && selectedRecord.edit_history.length > 0 && (
-            <div className="pt-2 border-t space-y-1" style={{ borderColor: "var(--rule)" }}>
-              <div
-                className="text-[11px] font-mono-code font-semibold flex items-center gap-1"
-                style={{ color: "var(--ink-secondary)" }}
-              >
-                <History className="w-3 h-3" />
-                <span>Revision History ({selectedRecord.edit_history.length})</span>
-              </div>
-              <ul className="space-y-1 max-h-32 overflow-y-auto">
-                {selectedRecord.edit_history.map((rev, i) => (
-                  <li key={i} className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                    <span className="font-mono-code font-semibold" style={{ color: "var(--ink-secondary)" }}>
-                      v{rev.version}
-                    </span>{" "}
-                    {rev.note}
-                  </li>
-                ))}
-              </ul>
             </div>
           )}
         </div>

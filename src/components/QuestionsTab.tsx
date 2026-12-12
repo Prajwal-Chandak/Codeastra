@@ -21,6 +21,7 @@ import type {
   RankedQuestion,
   RankerOutput,
 } from "../engine/types";
+import { ClarificationTreeView } from "./ClarificationTreeView";
 
 interface QuestionsTabProps {
   graph: DecisionGraph;
@@ -679,6 +680,9 @@ export function QuestionsTab({
           )}
         </div>
       )}
+
+      {/* Counterfactual Clarification Decision Tree */}
+      <ClarificationTreeView analyses={auction.counterfactualAnalyses ?? []} />
     </div>
   );
 }

@@ -1,12 +1,7 @@
 import {
   AlertTriangle,
   ArrowRight,
-  Clock,
-  Eye,
-  RotateCcw,
-  Trash2,
 } from "lucide-react";
-import { useState } from "react";
 import type {
   QuarantinedRecord,
   RankerOutput,
@@ -14,6 +9,7 @@ import type {
   RequirementRecord,
   TimelineSnapshot,
 } from "../engine/types";
+import { TimeMachineDiffPanel } from "./TimeMachineDiffPanel";
 
 interface OverviewSectionProps {
   readiness: ReadinessReport;
@@ -23,6 +19,7 @@ interface OverviewSectionProps {
   timeline: TimelineSnapshot[];
   inspectingSnapshotVersion: number | null;
   onInspectSnapshot: (version: number | null) => void;
+  onRestoreSnapshot: (version: number) => void;
   onClearHistory: () => void;
   onNavigate: (
     section:
@@ -31,6 +28,7 @@ interface OverviewSectionProps {
       | "questions"
       | "acceptance"
       | "brief"
+      | "blast"
       | "reliability"
   ) => void;
 }
@@ -43,10 +41,10 @@ export function OverviewSection({
   timeline,
   inspectingSnapshotVersion,
   onInspectSnapshot,
+  onRestoreSnapshot,
   onClearHistory,
   onNavigate,
 }: OverviewSectionProps) {
-  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
 
   const confirmedCount = records.filter(
     (r) =>
@@ -224,148 +222,14 @@ export function OverviewSection({
         ))}
       </div>
 
-      {/* Scope Time Machine Lite */}
-      <div className="studio-panel p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
-            <div>
-              <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
-                Scope Time Machine Lite ({timeline.length} snapshot{timeline.length === 1 ? "" : "s"})
-              </h3>
-              <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                Inspect calculated project snapshots in read-only mode without altering live state.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {inspectingSnapshotVersion !== null && (
-              <button
-                type="button"
-                onClick={() => onInspectSnapshot(null)}
-                className="px-2.5 py-1 rounded text-xs font-semibold border flex items-center gap-1"
-                style={{
-                  backgroundColor: "var(--teal-soft)",
-                  borderColor: "var(--teal)",
-                  color: "var(--teal)",
-                }}
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Return to Live</span>
-              </button>
-            )}
-
-            {timeline.length > 1 && (
-              confirmClearHistory ? (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClearHistory();
-                      setConfirmClearHistory(false);
-                    }}
-                    className="px-2 py-1 rounded text-[11px] font-semibold text-white"
-                    style={{ backgroundColor: "var(--vermilion-solid)" }}
-                  >
-                    Confirm clear
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearHistory(false)}
-                    className="px-2 py-1 rounded text-[11px] border"
-                    style={{ borderColor: "var(--rule)" }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearHistory(true)}
-                  className="px-2 py-1 rounded text-[11px] border flex items-center gap-1"
-                  style={{ borderColor: "var(--rule)", color: "var(--ink-muted)" }}
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Clear history</span>
-                </button>
-              )
-            )}
-          </div>
-        </div>
-
-        {/* Interactive Scrubber */}
-        {timeline.length > 0 && (
-          <div className="space-y-2">
-            <div className="flex flex-wrap gap-1.5">
-              {timeline.map((snap) => {
-                const active = inspectingSnapshotVersion === snap.version;
-                return (
-                  <button
-                    key={snap.version}
-                    type="button"
-                    onClick={() =>
-                      onInspectSnapshot(active ? null : snap.version)
-                    }
-                    className="px-2.5 py-1 rounded border text-[11px] font-mono-code transition-colors"
-                    style={{
-                      backgroundColor: active ? "var(--amber-soft)" : "var(--paper-bg)",
-                      borderColor: active ? "var(--amber)" : "var(--rule)",
-                      color: active ? "var(--amber)" : "var(--ink-secondary)",
-                    }}
-                  >
-                    v{snap.version} &bull; {snap.readinessScore}%
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="border rounded divide-y max-h-56 overflow-y-auto" style={{ borderColor: "var(--rule)" }}>
-              {[...timeline].reverse().map((snap) => {
-                const isInspected = inspectingSnapshotVersion === snap.version;
-                return (
-                  <div
-                    key={snap.version}
-                    className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                    style={{
-                      backgroundColor: isInspected ? "var(--amber-soft)" : "transparent",
-                    }}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-code font-bold">v{snap.version}</span>
-                        <span className="font-medium truncate">{snap.description}</span>
-                      </div>
-                      <div className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-                        {new Date(snap.timestamp).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          second: "2-digit",
-                        })}{" "}
-                        &bull; Readiness {snap.readinessScore}% &bull; C:{snap.confirmedCount} U:
-                        {snap.unclearCount} M:{snap.missingCount}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onInspectSnapshot(isInspected ? null : snap.version)}
-                      className="px-2.5 py-1 rounded border text-[11px] font-medium flex items-center gap-1 shrink-0"
-                      style={{
-                        borderColor: isInspected ? "var(--amber)" : "var(--rule-strong)",
-                        color: isInspected ? "var(--amber)" : "var(--ink-secondary)",
-                      }}
-                    >
-                      <Eye className="w-3 h-3" />
-                      <span>{isInspected ? "Inspecting" : "Inspect"}</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
+      {/* Advanced Scope Time Machine with Field-Level Diff & Restore */}
+      <TimeMachineDiffPanel
+        timeline={timeline}
+        inspectingSnapshotVersion={inspectingSnapshotVersion}
+        onInspectSnapshot={onInspectSnapshot}
+        onRestoreSnapshot={onRestoreSnapshot}
+        onClearHistory={onClearHistory}
+      />
     </div>
   );
 }

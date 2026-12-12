@@ -10,18 +10,29 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
+import type { ConflictResolutionAction } from "../engine/contradictions";
 import type {
+  AcceptanceCondition,
   AmbiguityCandidate,
+  CrossMessageConflict,
   QuarantinedRecord,
   RecordStatus,
   RequirementRecord,
   SilentAssumption,
 } from "../engine/types";
+import { ConflictResolutionPanel } from "./ConflictResolutionPanel";
+import { EvidencePassportPanel } from "./EvidencePassportPanel";
 import { StatusStamp, type StampKind } from "./StatusStamp";
 
 interface EvidenceTabProps {
   records: RequirementRecord[];
   quarantined: QuarantinedRecord[];
+  acceptanceConditions: AcceptanceCondition[];
+  conflicts: CrossMessageConflict[];
+  onResolveConflict: (conflictId: string, action: ConflictResolutionAction) => void;
+  followUpDraft: string;
+  onChangeFollowUpDraft: (val: string) => void;
+  onAnalyzeFollowUp: () => void;
   ambiguities?: AmbiguityCandidate[];
   assumptions: SilentAssumption[];
   readOnly: boolean;
@@ -43,24 +54,15 @@ function getStampKind(rec: RequirementRecord): StampKind {
   return "UNCLEAR";
 }
 
-function explainReceipt(rec: RequirementRecord): string {
-  if (rec.status === "missing") return "No client quote exists; missing decision flagged.";
-  if (rec.stale_evidence) return "Original quote invalidated after user edit; re-verification needed.";
-  if (rec.flags?.includes("CONTRADICTION")) return "Conflicting requirements detected; held for client clarity.";
-  if (rec.polarity === "excluded") return "Negation guard verified client exclusion.";
-  if (rec.polarity === "tentative") return "Tentative modality prevents confirmed MVP scope.";
-  if (rec.offsets) {
-    return `Exact substring verified in ${rec.source_id ?? "src_orig"} [${rec.offsets[0]}..${rec.offsets[1]}] (${rec.semantic_support ?? "verified"}).`;
-  }
-  if (rec.reply_offsets) {
-    return `Verified in follow-up reply ${rec.reply_source_id ?? "src_reply"} [${rec.reply_offsets[0]}..${rec.reply_offsets[1]}].`;
-  }
-  return "Unverified builder-proposed item.";
-}
-
 export function EvidenceTab({
   records,
   quarantined,
+  acceptanceConditions,
+  conflicts,
+  onResolveConflict,
+  followUpDraft,
+  onChangeFollowUpDraft,
+  onAnalyzeFollowUp,
   ambiguities = [],
   assumptions,
   readOnly,
@@ -77,6 +79,7 @@ export function EvidenceTab({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftStatement, setDraftStatement] = useState("");
   const [expandedReceipts, setExpandedReceipts] = useState<Record<string, boolean>>({});
+  const [showFollowUpInput, setShowFollowUpInput] = useState(conflicts.length > 0);
 
   const filteredRecords = records.filter((r) => {
     const matchesFilter =
@@ -111,6 +114,54 @@ export function EvidenceTab({
 
   return (
     <div className="space-y-5 animate-fade-up" onKeyDown={handleListKeyDown}>
+      {/* Cross-Message Conflicts Banner & Resolution UI */}
+      <ConflictResolutionPanel
+        conflicts={conflicts}
+        readOnly={readOnly}
+        onResolveConflict={onResolveConflict}
+      />
+
+      {/* Follow-Up Client Message Contradiction Checker */}
+      {!readOnly && (
+        <div className="studio-panel p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-mono-code font-semibold" style={{ color: "var(--ink-secondary)" }}>
+              Multi-Message Continuity Check
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowFollowUpInput((v) => !v)}
+              className="text-[11px] font-mono-code hover:underline"
+              style={{ color: "var(--teal)" }}
+            >
+              {showFollowUpInput ? "Hide follow-up box" : "+ Check follow-up client message"}
+            </button>
+          </div>
+          {showFollowUpInput && (
+            <div className="space-y-2 pt-1">
+              <textarea
+                rows={2}
+                value={followUpDraft}
+                onChange={(e) => onChangeFollowUpDraft(e.target.value)}
+                placeholder='Paste a later WhatsApp/email reply (e.g., "Actually we now want UPI payments on checkout.")...'
+                aria-label="Follow-up client message"
+                className="w-full p-2 rounded border text-xs"
+                style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)", color: "var(--ink)" }}
+              />
+              <button
+                type="button"
+                disabled={!followUpDraft.trim()}
+                onClick={onAnalyzeFollowUp}
+                className="px-3 py-1 rounded border text-xs font-semibold interactive-chip disabled:opacity-45"
+                style={{ borderColor: "var(--teal)", backgroundColor: "var(--teal-soft)", color: "var(--teal)" }}
+              >
+                Scan Follow-Up for Contradictions
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Filter & Search Bar */}
       <div className="studio-panel p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="relative flex-1">
@@ -358,15 +409,12 @@ export function EvidenceTab({
                 </div>
 
                 {isExpanded && (
-                  <div
-                    className="mt-2 p-2.5 rounded border text-[11px] font-mono-code animate-fade-in"
-                    style={{
-                      backgroundColor: "var(--paper-bg)",
-                      borderColor: "var(--rule)",
-                      color: "var(--ink-secondary)",
-                    }}
-                  >
-                    {explainReceipt(rec)}
+                  <div className="mt-2.5 animate-fade-in" onClick={(e) => e.stopPropagation()}>
+                    <EvidencePassportPanel
+                      record={rec}
+                      acceptanceConditions={acceptanceConditions}
+                      compact
+                    />
                   </div>
                 )}
               </div>
