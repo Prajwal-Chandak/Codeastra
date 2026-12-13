@@ -1,6 +1,7 @@
 import { runVaguenessRadar } from "./radar.ts";
 import {
   analyzeNegationScope,
+  classifyConditionalNature,
   decomposePropositions,
   findOverlappingPropositions,
 } from "./semantics.ts";
@@ -156,6 +157,12 @@ export function extractFallback(originalText: string): {
         }
       }
 
+      const isUndecidedOrTentative = Boolean(
+        localProp &&
+          /\b(?:haven't\s+decided|not\s+(?:yet\s+)?decided(?:\s+(?:yet|whether|between|on))?|undecided|not\s+(?:sure|finalized|finalised)|still\s+open|to\s+be\s+(?:decided|confirmed)|tbd|either\b[^.!?;]*\bor\b|\bor\s+(?:maybe|perhaps)\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
+            localProp.text
+          )
+      );
       const isCond = Boolean(
         localProp &&
           (localProp.relation === "conditional_if" ||
@@ -165,18 +172,41 @@ export function extractFallback(originalText: string): {
       // Let Step 8b capture the full conditional/exception proposition rather than emitting a redundant narrow keyword fragment
       if (isCond && localProp && localProp.text.length > fm[0].length + 6) continue;
 
+      const condNature = isCond
+        ? classifyConditionalNature(
+            localProp!.text,
+            localProp!.linkedConditionText,
+            localProp!.dependencyParentText
+          )
+        : null;
+      const isConfirmedCondRule =
+        condNature === "confirmed_business_rule" && !isUndecidedOrTentative;
+
+      const treatAsUnclear = isUndecidedOrTentative || (isCond && !isConfirmedCondRule);
+
       uniquePush(records, seenQuotes, {
         id: nextId("feat"),
         category: chk.category,
-        statement: `${chk.label} (${fm[0]})`,
-        status: isCond ? "unclear" : "confirmed",
-        polarity: "required",
+        statement: treatAsUnclear
+          ? `${chk.label} (pending decision: ${fm[0]})`
+          : `${chk.label} (${fm[0]})`,
+        status: treatAsUnclear ? "unclear" : "confirmed",
+        polarity:
+          localProp && /\b(maybe|might|perhaps|later|phase\s*2|optional)\b/i.test(localProp.text)
+            ? "tentative"
+            : "required",
         source_quote: fm[0],
         offsets: [spanStart, spanEnd],
         dependencies: [],
         provenance: "client_quote",
-        supports_claim: isCond ? "partial" : "yes",
-        flags: isCond ? ["CONDITIONAL"] : undefined,
+        supports_claim: treatAsUnclear ? "partial" : "yes",
+        flags: isConfirmedCondRule
+          ? ["BUSINESS_RULE"]
+          : isCond
+          ? ["CONDITIONAL"]
+          : isUndecidedOrTentative
+          ? ["ALTERNATIVE"]
+          : undefined,
         condition_text: localProp?.dependencyParentText
           ? `Condition for: ${localProp.dependencyParentText}`
           : localProp?.linkedConditionText ?? null,
@@ -301,13 +331,28 @@ export function extractFallback(originalText: string): {
       prop.relation === "conditional_if" ||
       prop.relation === "exception_unless" ||
       Boolean(prop.linkedConditionText);
-    const hasDeonticOrRuleCue =
-      isConditionalRel ||
-      neg.hasNegation ||
-      prop.relation === "contrast_but" ||
-      /\b(mandatory|required|must|should|exceeds?|authoris(?:e|ed)|authoriz(?:e|ed)|verif(?:y|ication)|biometric|college\s+email|delivery\s+charges?|id\s+cards?|payments?)\b/i.test(
+    const isUndecidedOrTentativeProp =
+      /\b(?:haven't\s+decided|not\s+(?:yet\s+)?decided(?:\s+(?:yet|whether|between|on))?|undecided|not\s+(?:sure|certain|finalized|finalised)|still\s+open|to\s+be\s+(?:decided|confirmed)|tbd|don't\s+know|do\s+not\s+know|no\s+decision(?:\s+yet)?|either\b[^.!?;]*\bor\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
         prop.text
       );
+    const propCondNature = classifyConditionalNature(
+      prop.text,
+      prop.linkedConditionText,
+      prop.dependencyParentText
+    );
+    const isConfirmedBusinessRule =
+      propCondNature === "confirmed_business_rule" && !isUndecidedOrTentativeProp;
+
+    const hasDeonticOrRuleCue =
+      isConditionalRel ||
+      isUndecidedOrTentativeProp ||
+      isConfirmedBusinessRule ||
+      neg.hasNegation ||
+      prop.relation === "contrast_but" ||
+      /\b(mandatory|required|must|should|exceeds?|authoris(?:e|ed)|authoriz(?:e|ed)|verif(?:y|ication)|biometric|college\s+email|delivery\s+charges?|id\s+cards?|payments?|at\s+least|minimum|eligible|eligibility|certificate|attendance|threshold|receive)\b/i.test(
+        prop.text
+      ) ||
+      /\d+(?:\.\d+)?\s*%/.test(prop.text);
     if (!hasDeonticOrRuleCue) continue;
 
     // Avoid hijacking pure "if budget permits" / "either ... or" already emitted in Steps 5-6
@@ -329,20 +374,27 @@ export function extractFallback(originalText: string): {
         lowerCombined
       )
         ? "payments"
+        : /\b(hosting|deploy|deployment|domain|server|cloud|deadline|launch\s+date|timeline)\b/i.test(
+            lowerCombined
+          ) && isUndecidedOrTentativeProp
+        ? /\b(deadline|launch\s+date|timeline)\b/i.test(lowerCombined)
+          ? "timeline"
+          : "content_owner"
         : "features";
 
     if (neg.isDoubleNegation) {
+      const ruleIsConfirmed = isConfirmedBusinessRule || (!isConditionalRel && !isUndecidedOrTentativeProp);
       uniquePush(records, seenQuotes, {
         id: nextId("prop"),
         category,
         statement: `Mandatory prerequisite: ${normalizedStmt}`,
-        status: isConditionalRel ? "unclear" : "confirmed",
+        status: ruleIsConfirmed ? "confirmed" : "unclear",
         polarity: "required",
         source_quote: prop.text,
         offsets: [prop.start, prop.end],
         dependencies: [],
         provenance: "client_quote",
-        supports_claim: isConditionalRel ? "partial" : "yes",
+        supports_claim: ruleIsConfirmed ? "yes" : "partial",
         condition_text: neg.prerequisitePhrase ? `Prerequisite: ${neg.prerequisitePhrase}` : prop.linkedConditionText,
         proposition_role: "double_negation",
       });
@@ -351,6 +403,7 @@ export function extractFallback(originalText: string): {
       const condDetail = prop.linkedConditionText ?? prop.scopeQualifier ?? null;
       const isCondExcl = isConditionalRel || Boolean(prop.linkedConditionText);
       const isException = /\b(unless|except)\b/i.test(condDetail ?? prop.text);
+      const exclIsConfirmed = !isCondExcl ? true : isConfirmedBusinessRule;
 
       uniquePush(records, seenQuotes, {
         id: nextId("excl"),
@@ -360,15 +413,20 @@ export function extractFallback(originalText: string): {
           : prop.scopeQualifier
           ? `Scoped exclusion: ${normalizedStmt}`
           : `Excluded by client: ${normalizedStmt}`,
-        status: isCondExcl ? "unclear" : "confirmed",
+        status: exclIsConfirmed ? "confirmed" : "unclear",
         polarity: "excluded",
         source_quote: prop.text,
         offsets: [prop.start, prop.end],
         dependencies: [],
         provenance: "client_quote",
-        supports_claim: isCondExcl ? "partial" : "yes",
+        supports_claim: exclIsConfirmed ? "yes" : "partial",
         condition_text: condDetail,
-        proposition_role: isException
+        flags: isCondExcl && isConfirmedBusinessRule ? ["CONDITIONAL_EXCLUSION", "BUSINESS_RULE"] : undefined,
+        proposition_role: isConfirmedBusinessRule
+          ? isException
+            ? "exception_gated"
+            : "conditional_business_rule"
+          : isException
           ? "exception_gated"
           : isCondExcl
           ? "conditional_exclusion"
@@ -385,18 +443,64 @@ export function extractFallback(originalText: string): {
       uniquePush(records, seenQuotes, {
         id: nextId("cond"),
         category,
-        statement: isException
+        statement: isConfirmedBusinessRule
+          ? `Confirmed conditional rule: ${normalizedStmt}`
+          : isException
           ? `Exception condition (${prop.marker ?? "unless"}): ${normalizedStmt}`
           : `Conditional requirement (${prop.marker ?? "if"}): ${normalizedStmt}`,
-        status: "unclear",
+        status: isConfirmedBusinessRule ? "confirmed" : "unclear",
+        polarity: isUndecidedOrTentativeProp && /\b(maybe|might|perhaps|later|phase\s*2|optional)\b/i.test(prop.text)
+          ? "tentative"
+          : "required",
+        source_quote: prop.text,
+        offsets: [prop.start, prop.end],
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: isConfirmedBusinessRule ? "yes" : "partial",
+        condition_text: condDetail,
+        flags: isConfirmedBusinessRule ? ["BUSINESS_RULE"] : ["CONDITIONAL"],
+        proposition_role: isConfirmedBusinessRule
+          ? isException
+            ? "exception_gated"
+            : "conditional_business_rule"
+          : isException
+          ? "exception_gated"
+          : "conditional_requirement",
+      });
+    } else if (isConfirmedBusinessRule) {
+      const ruleConditionMatch = prop.text.match(
+        /\b(?:who\s+[^,.]+|at\s+least\s+\d+(?:\.\d+)?%?(?:\s+[a-z]+){0,3}|for\s+(?:free|paid|verified|registered)\s+[a-z]+)\b/i
+      );
+      uniquePush(records, seenQuotes, {
+        id: nextId("rule"),
+        category,
+        statement: `Confirmed conditional rule: ${normalizedStmt}`,
+        status: "confirmed",
         polarity: "required",
         source_quote: prop.text,
         offsets: [prop.start, prop.end],
         dependencies: [],
         provenance: "client_quote",
+        supports_claim: "yes",
+        condition_text: ruleConditionMatch ? ruleConditionMatch[0] : prop.scopeQualifier ?? null,
+        flags: ["BUSINESS_RULE"],
+        proposition_role: "conditional_business_rule",
+      });
+    } else if (isUndecidedOrTentativeProp) {
+      uniquePush(records, seenQuotes, {
+        id: nextId("open"),
+        category,
+        statement: `Unresolved client decision: ${normalizedStmt}`,
+        status: "unclear",
+        polarity: /\b(maybe|might|perhaps|later|phase\s*2|optional)\b/i.test(prop.text)
+          ? "tentative"
+          : "required",
+        source_quote: prop.text,
+        offsets: [prop.start, prop.end],
+        dependencies: [],
+        provenance: "client_quote",
         supports_claim: "partial",
-        condition_text: condDetail,
-        proposition_role: isException ? "exception_gated" : "conditional_requirement",
+        flags: [/\b(maybe|might|perhaps|later|phase\s*2|optional)\b/i.test(prop.text) ? "TENTATIVE" : "ALTERNATIVE"],
       });
     } else if (prop.relation === "contrast_but" || prop.scopeQualifier) {
       uniquePush(records, seenQuotes, {

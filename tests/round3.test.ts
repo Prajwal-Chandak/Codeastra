@@ -17,7 +17,11 @@ import { buildProjectDependencyGraph } from "../src/engine/projectGraph.ts";
 import { rankQuestions } from "../src/engine/rank.ts";
 import { computeReadiness } from "../src/engine/readiness.ts";
 import { attemptEvidenceRecovery, getClauseAround, segmentClauses } from "../src/engine/recovery.ts";
-import { analyzeNegationScope, decomposePropositions } from "../src/engine/semantics.ts";
+import {
+  analyzeNegationScope,
+  classifyConditionalNature,
+  decomposePropositions,
+} from "../src/engine/semantics.ts";
 import { migrateWorkspaceSnapshot } from "../src/engine/schema.ts";
 import { handleExtract } from "../src/server/extract.ts";
 import {
@@ -855,7 +859,7 @@ describe("Generalized Localized Negation Scope, Conditionals, Double Negation & 
     expect(pw?.flags).toContain("CONDITIONAL_EXCLUSION");
   });
 
-  it("handles ₹500 order threshold delivery fee waiver cleanly without quarantining condition", () => {
+  it("treats ₹500 order threshold delivery fee waiver as a confirmed conditional business rule without quarantining", () => {
     const text = "Customers should not pay delivery charges if their order exceeds ₹500.";
     const fb = extractFallback(text);
     const gate = runGates(fb.records, text);
@@ -865,14 +869,16 @@ describe("Generalized Localized Negation Scope, Conditionals, Double Negation & 
     const delivExcl = gate.accepted.find((r) => /delivery charges/i.test(r.source_quote ?? ""));
     expect(orderCond).toBeDefined();
     expect(orderCond?.polarity).toBe("required");
-    expect(orderCond?.status).toBe("unclear");
-    expect(orderCond?.flags).toContain("CONDITIONAL");
+    expect(orderCond?.status).toBe("confirmed");
+    expect(orderCond?.verified).toBe(true);
+    expect(orderCond?.flags).toContain("BUSINESS_RULE");
     expect(delivExcl?.polarity).toBe("excluded");
-    expect(delivExcl?.status).toBe("unclear");
+    expect(delivExcl?.status).toBe("confirmed");
+    expect(delivExcl?.flags).toContain("BUSINESS_RULE");
     expect(delivExcl?.condition_text).toMatch(/₹500/);
   });
 
-  it("handles exception-gated authorization and preserves actor bindings ('Administrators cannot delete records unless authorised by the owner')", () => {
+  it("treats exception-gated owner authorization as a confirmed business rule while preserving actor bindings", () => {
     const text = "Administrators cannot delete records unless authorised by the owner.";
     const fb = extractFallback(text);
     const gate = runGates(fb.records, text);
@@ -882,10 +888,13 @@ describe("Generalized Localized Negation Scope, Conditionals, Double Negation & 
     const deleteGate = gate.accepted.find((r) => /delete records/i.test(r.source_quote ?? ""));
     expect(authException).toBeDefined();
     expect(authException?.polarity).toBe("required");
-    expect(authException?.status).toBe("unclear");
+    expect(authException?.status).toBe("confirmed");
     expect(authException?.flags).toContain("EXCEPTION_CONDITION");
+    expect(authException?.flags).toContain("BUSINESS_RULE");
     expect(deleteGate?.polarity).toBe("excluded");
+    expect(deleteGate?.status).toBe("confirmed");
     expect(deleteGate?.flags).toContain("EXCEPTION_GATED");
+    expect(deleteGate?.flags).toContain("BUSINESS_RULE");
 
     // Actor role swap attack must still be quarantined
     const badActor = runGates(
@@ -1032,5 +1041,188 @@ describe("Generalized Localized Negation Scope, Conditionals, Double Negation & 
     expect(emailRec.status).toBe("unclear");
     expect(emailRec.flags).toContain("CONDITIONAL");
     expect(emailRec.verification_method).toBe("evidence_recovery");
+  });
+
+  it("distinguishes confirmed conditional business rules from genuinely uncertain conditionals", () => {
+    expect(
+      classifyConditionalNature(
+        "Students who attend at least 75% of sessions receive a completion certificate."
+      )
+    ).toBe("confirmed_business_rule");
+    expect(
+      classifyConditionalNature(
+        "Customers should not pay delivery charges if their order exceeds ₹500.",
+        "if their order exceeds ₹500"
+      )
+    ).toBe("confirmed_business_rule");
+    expect(
+      classifyConditionalNature(
+        "Administrators cannot delete records unless authorised by the owner.",
+        "unless authorised by the owner"
+      )
+    ).toBe("confirmed_business_rule");
+
+    expect(
+      classifyConditionalNature("Add analytics if budget permits.")
+    ).toBe("uncertain_conditional");
+    expect(
+      classifyConditionalNature("Users do not need passwords if biometric authentication is available.")
+    ).toBe("uncertain_conditional");
+    expect(
+      classifyConditionalNature("Students should not need separate accounts if they can sign in using their existing college email.")
+    ).toBe("uncertain_conditional");
+  });
+
+  it("CampusConnect end-to-end: confirms 75% certificate eligibility rule while keeping undecided auth, payment & hosting open", async () => {
+    const campusConnect =
+      "Build CampusConnect, a student event and workshop portal. " +
+      "Students who attend at least 75% of sessions receive a completion certificate. " +
+      "We haven't decided between Google login or college email OTP yet. " +
+      "Payments are not required for free events but are mandatory for paid workshops, though we are not sure whether to accept UPI or cards yet. " +
+      "Hosting ownership and target launch date are still undecided.";
+
+    // 1) Offline fallback pipeline
+    const fb = extractFallback(campusConnect);
+    const offlineGate = runGates(fb.records, campusConnect);
+    expect(offlineGate.quarantined).toHaveLength(0);
+
+    const certRule = offlineGate.accepted.find((r) => /75%/.test(r.source_quote ?? ""));
+    expect(certRule).toBeDefined();
+    expect(certRule?.status).toBe("confirmed");
+    expect(certRule?.verified).toBe(true);
+    expect(certRule?.flags).toContain("BUSINESS_RULE");
+
+    const loginRecs = offlineGate.accepted.filter((r) =>
+      /\b(google\s+login|college\s+email|login|otp)\b/i.test(r.source_quote ?? "")
+    );
+    expect(loginRecs.length).toBeGreaterThan(0);
+    for (const r of loginRecs) {
+      expect(r.status).not.toBe("confirmed");
+    }
+
+    const paymentUncertain = offlineGate.accepted.find((r) =>
+      /\b(upi|cards)\b/i.test(r.source_quote ?? "")
+    );
+    expect(paymentUncertain).toBeDefined();
+    expect(paymentUncertain?.status).not.toBe("confirmed");
+
+    const hostingOrTimeline = offlineGate.accepted.filter((r) =>
+      /\b(hosting|launch\s+date)\b/i.test(r.source_quote ?? "")
+    );
+    expect(hostingOrTimeline.length).toBeGreaterThan(0);
+    for (const r of hostingOrTimeline) {
+      expect(r.status).not.toBe("confirmed");
+    }
+
+    const paidReq = offlineGate.accepted.find(
+      (r) => r.polarity === "required" && /paid\s+workshops/i.test(r.source_quote ?? "")
+    );
+    const freeExcl = offlineGate.accepted.find(
+      (r) => r.polarity === "excluded" && /free\s+events/i.test(r.source_quote ?? "")
+    );
+    expect(paidReq?.status).toBe("confirmed");
+    expect(freeExcl?.polarity).toBe("excluded");
+
+    const graph = buildDefaultProjectGraph(offlineGate.accepted, campusConnect);
+    const ranked = rankQuestions(graph, new Set());
+    const compiled = compileBrief(campusConnect, offlineGate.accepted, ranked.active);
+    expect(compiled.confirmedCount).toBeGreaterThan(0);
+    expect(compiled.briefText).toContain("75%");
+    expect(compiled.briefText).not.toContain("Google login or college email OTP)**");
+    const readiness = computeReadiness(offlineGate.accepted, ranked.active, {
+      suppressedQuestions: ranked.suppressed,
+      nodes: Array.from(graph.nodes.values()),
+    });
+    expect(readiness.label).not.toBe("Ready to Build");
+
+    // 2) Mocked Gemini extraction -> Gate pipeline
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      records: [
+                        {
+                          id: "cc_cert",
+                          category: "features",
+                          statement:
+                            "Students who attend at least 75% of sessions receive a completion certificate",
+                          status: "confirmed",
+                          polarity: "required",
+                          source_quote:
+                            "Students who attend at least 75% of sessions receive a completion certificate.",
+                          dependencies: [],
+                          supports_claim: "yes",
+                        },
+                        {
+                          id: "cc_auth",
+                          category: "features",
+                          statement: "Authentication method (Google login or college email OTP)",
+                          status: "confirmed",
+                          polarity: "required",
+                          source_quote:
+                            "We haven't decided between Google login or college email OTP yet.",
+                          dependencies: [],
+                          supports_claim: "yes",
+                        },
+                        {
+                          id: "cc_pay",
+                          category: "payments",
+                          statement: "Accept UPI or cards for paid workshops",
+                          status: "confirmed",
+                          polarity: "required",
+                          source_quote:
+                            "though we are not sure whether to accept UPI or cards yet.",
+                          dependencies: [],
+                          supports_claim: "yes",
+                        },
+                        {
+                          id: "cc_host",
+                          category: "content_owner",
+                          statement: "Hosting ownership and target launch date",
+                          status: "confirmed",
+                          polarity: "required",
+                          source_quote: "Hosting ownership and target launch date are still undecided.",
+                          dependencies: [],
+                          supports_claim: "yes",
+                        },
+                      ],
+                      ambiguity_candidates: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+
+    const apiOut = await handleExtract(
+      { text: campusConnect },
+      { GEMINI_API_KEY: "dummy-test-key-for-mock", GEMINI_MODEL: "gemini-2.5-flash" },
+      { clientIp: "10.99.99.2", fetchImpl: mockFetch }
+    );
+    expect(apiOut.status).toBe(200);
+    const geminiRecords: RequirementRecord[] = apiOut.payload.data!.records.map((r) => ({
+      ...r,
+      offsets: null,
+      provenance: "client_quote" as const,
+    }));
+    const geminiGate = runGates(geminiRecords, campusConnect);
+    const geminiCert = geminiGate.accepted.find((r) => r.id === "cc_cert");
+    const geminiAuth = geminiGate.accepted.find((r) => r.id === "cc_auth");
+    const geminiPay = geminiGate.accepted.find((r) => r.id === "cc_pay");
+    const geminiHost = geminiGate.accepted.find((r) => r.id === "cc_host");
+
+    expect(geminiCert?.status).toBe("confirmed");
+    expect(geminiCert?.verified).toBe(true);
+    expect(geminiAuth?.status).toBe("unclear");
+    expect(geminiPay?.status).toBe("unclear");
+    expect(geminiHost?.status).toBe("unclear");
   });
 });

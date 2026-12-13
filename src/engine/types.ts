@@ -45,6 +45,7 @@ export type VerificationMethod =
 
 export type PropositionRole =
   | "unconditional"
+  | "conditional_business_rule"
   | "conditional_requirement"
   | "conditional_exclusion"
   | "exception_gated"

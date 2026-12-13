@@ -147,6 +147,7 @@ export const RequirementRecordSchema = z.object({
   proposition_role: z
     .enum([
       "unconditional",
+      "conditional_business_rule",
       "conditional_requirement",
       "conditional_exclusion",
       "exception_gated",

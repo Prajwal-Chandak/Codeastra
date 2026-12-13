@@ -38,7 +38,8 @@ export interface SemanticProposition {
   aao: ActorActionObject;
 }
 
-const FALSE_NEGATION_IDIOM_RX = /\b(?:no,?\s+actually|not\s+only|nothing\s+more\s+than|no\s+problem)\b/gi;
+const FALSE_NEGATION_IDIOM_RX =
+  /\b(?:no,?\s+actually|not\s+only|nothing\s+more\s+than|no\s+problem|(?:have|has|had|are|is)?\s*not\s+(?:yet\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear)|haven't\s+(?:yet\s+)?(?:decided|finalized|finalised|confirmed|chosen)|don't\s+know|do\s+not\s+know|no\s+decision(?:\s+yet)?|not\s+yet\s+known)\b/gi;
 
 const NEGATION_TOKEN_RX =
   /\b(?:do\s+not|don't|do\s+n't|does\s+not|doesn't|did\s+not|didn't|should\s+not|shouldn't|cannot|can't|can\s+not|must\s+not|mustn't|need\s+not|needn't|will\s+not|won't|would\s+not|wouldn't|is\s+not|isn't|are\s+not|aren't|not|never|neither|nor|no|without|skip|exclude|excluding|omit|disable|exempt\s+from|free\s+of|waived?)\b/gi;
@@ -635,4 +636,49 @@ export function areComplementaryConditionalPair(
   }
 
   return false;
+}
+
+export type ConditionalClassification =
+  | "confirmed_business_rule"
+  | "uncertain_conditional";
+
+const UNCERTAIN_CONTINGENCY_RX =
+  /\b(?:if\s+(?:budget|time|resources?|scope|funding|team)\s+(?:permits?|allows?|works?)|if\s+possible|if\s+feasible|if\s+needed|if\s+requested|depending\s+on|subject\s+to|pending\s+(?:approval|review|confirmation)|maybe|might|perhaps|could|possibly|optional|optionally|later|phase\s*2|nice\s+to\s+have|not\s+(?:yet\s+)?(?:decided|finalized|finalised|confirmed|sure)|haven't\s+decided|undecided|tbd|to\s+be\s+(?:decided|confirmed))\b/i;
+
+const CAPABILITY_HEDGE_RX =
+  /\bif\s+(?:(?:they|we|users?|students?|customers?)\s+can\b|[^\n.!?;]*\b(?:is\s+available|are\s+available|is\s+supported|are\s+supported|is\s+approved|works\s+with)\b)/i;
+
+const OPEN_ALTERNATIVE_RX =
+  /\b(?:either\s+.+\s+or\s+|not\s+sure\s+whether)\b|\b[a-z0-9]+\s+or\s+(?:maybe\s+)?[a-z0-9]+(?:\s+[a-z0-9]+)?\s+(?:login|auth|authentication|payments?|checkout|hosting)\b/i;
+
+const CONCRETE_BUSINESS_RULE_RX =
+  /(?:\b(?:at\s+least|minimum|min|maximum|max|more\s+than|less\s+than|under|over|exceeds?|above|below|within|>=|<=)\b\s*[^\s,.]+|\b\d+(?:\.\d+)?\s*%|[₹$€£]\s*\d+|\b(?:unless|only\s+if|only\s+when|except\s+when)\s+(?:authoris(?:ed|e)|authorized?|approved|verified|confirmed)\s+by\b|\bunless\s+authoris(?:ed|e)\b|\bfor\s+(?:free|paid|verified|guest|registered|annual|monthly|completed)\s+[a-z0-9_-]+|\b(?:if|when)\s+(?:attendance|score|grade|order|cart|payment|status|event|workshop|students?|users?|customers?)\b[^\n.!?;]*\b(?:is\s+(?:marked|paid|completed|verified|cancelled|confirmed|approved|active|valid|recorded)|reaches|exceeds|meets|attend(?:s|ed)?\s+(?:at\s+least\s+)?\d+))/i;
+
+/**
+ * Distinguishes deterministic conditional business rules (e.g. "75% attendance for certificate",
+ * "waive delivery charges if order exceeds ₹500", "cannot delete unless authorised by owner")
+ * from genuinely uncertain/contingent conditionals ("if budget permits", "if biometric auth is
+ * available", "if they can sign in using college email", undecided options).
+ */
+export function classifyConditionalNature(
+  propText: string,
+  linkedConditionText?: string | null,
+  parentText?: string | null
+): ConditionalClassification {
+  const combined = [propText, linkedConditionText ?? "", parentText ?? ""].join(" ").trim();
+  if (!combined) return "uncertain_conditional";
+
+  if (
+    UNCERTAIN_CONTINGENCY_RX.test(combined) ||
+    CAPABILITY_HEDGE_RX.test(combined) ||
+    OPEN_ALTERNATIVE_RX.test(combined)
+  ) {
+    return "uncertain_conditional";
+  }
+
+  if (CONCRETE_BUSINESS_RULE_RX.test(combined)) {
+    return "confirmed_business_rule";
+  }
+
+  return "uncertain_conditional";
 }

@@ -8,6 +8,7 @@ import {
   analyzeNegationScope,
   areComplementaryConditionalPair,
   checkDomainActorRoleMismatch,
+  classifyConditionalNature,
   findOverlappingPropositions,
 } from "./semantics.ts";
 import type {
@@ -31,7 +32,7 @@ function hasConditionalCue(text: string): boolean {
 }
 
 const ALTERNATIVE_PATTERN =
-  /\b(either\s+.+\s+or\s+|whatsapp\s+or\s+checkout|or\s+integrated\s+checkout)\b/i;
+  /\b(either\s+.+\s+or\s+|not\s+(?:yet\s+)?decided(?:\s+(?:yet|whether|between|on))?|haven't\s+decided|undecided|not\s+sure\s+whether|not\s+(?:finalized|finalised)|still\s+open|to\s+be\s+(?:decided|confirmed)|tbd|whatsapp\s+or\s+checkout|or\s+integrated\s+checkout)\b/i;
 
 const RELATIVE_DATE_PATTERN =
   /\b(next\s+month|next\s+week|this\s+week|this\s+month|tomorrow|friday|monday|tuesday|wednesday|thursday|saturday|sunday|asap|quickly|soon|urgently?)\b/i;
@@ -821,16 +822,33 @@ export function runGates(
         const condDetail = linkedCond ?? clause;
         const isException =
           primaryProp?.relation === "exception_unless" || /\b(unless|except)\b/i.test(condDetail);
-        workingRec.status = "unclear";
-        deterministicBlocked = true;
+        const condNature = classifyConditionalNature(
+          quoteAndClause,
+          linkedCond,
+          primaryProp?.dependencyParentText
+        );
+        const isConfirmedRule =
+          condNature === "confirmed_business_rule" &&
+          !TENTATIVE_PATTERN.test(quoteAndClause) &&
+          !ALTERNATIVE_PATTERN.test(quoteAndClause);
+
         workingRec.condition_text = workingRec.condition_text ?? condDetail;
-        workingRec.proposition_role = isException ? "exception_gated" : "conditional_exclusion";
-        if (!workingRec.flags!.includes("CONDITIONAL")) workingRec.flags!.push("CONDITIONAL");
         if (!workingRec.flags!.includes("CONDITIONAL_EXCLUSION")) {
           workingRec.flags!.push("CONDITIONAL_EXCLUSION");
         }
         if (isException && !workingRec.flags!.includes("EXCEPTION_GATED")) {
           workingRec.flags!.push("EXCEPTION_GATED");
+        }
+        if (isConfirmedRule) {
+          workingRec.proposition_role = isException ? "exception_gated" : "conditional_business_rule";
+          if (!workingRec.flags!.includes("BUSINESS_RULE")) {
+            workingRec.flags!.push("BUSINESS_RULE");
+          }
+        } else {
+          workingRec.status = "unclear";
+          deterministicBlocked = true;
+          workingRec.proposition_role = isException ? "exception_gated" : "conditional_exclusion";
+          if (!workingRec.flags!.includes("CONDITIONAL")) workingRec.flags!.push("CONDITIONAL");
         }
       } else if (primaryProp?.scopeQualifier) {
         workingRec.condition_text = workingRec.condition_text ?? primaryProp.scopeQualifier;
@@ -857,23 +875,48 @@ export function runGates(
       hasConditionalCue(quoteAndClause);
 
     if (isConditionalSubClause) {
-      workingRec.status = "unclear";
-      deterministicBlocked = true;
-      if (!workingRec.flags!.includes("CONDITIONAL")) workingRec.flags!.push("CONDITIONAL");
+      const condNature = classifyConditionalNature(
+        quoteAndClause,
+        primaryProp?.linkedConditionText,
+        primaryProp?.dependencyParentText
+      );
+      const isConfirmedRule =
+        condNature === "confirmed_business_rule" &&
+        !TENTATIVE_PATTERN.test(quoteAndClause) &&
+        !ALTERNATIVE_PATTERN.test(quoteAndClause);
+
+      if (!workingRec.condition_text) {
+        workingRec.condition_text = primaryProp?.dependencyParentText
+          ? `Condition for: ${primaryProp.dependencyParentText}`
+          : primaryProp?.linkedConditionText ?? primaryProp?.scopeQualifier ?? clause;
+      }
       if (
         (primaryProp?.relation === "exception_unless" || /\b(unless|except)\b/i.test(clause)) &&
         !workingRec.flags!.includes("EXCEPTION_CONDITION")
       ) {
         workingRec.flags!.push("EXCEPTION_CONDITION");
       }
-      if (!workingRec.condition_text) {
-        workingRec.condition_text = primaryProp?.dependencyParentText
-          ? `Condition for: ${primaryProp.dependencyParentText}`
-          : primaryProp?.linkedConditionText ?? primaryProp?.scopeQualifier ?? clause;
-      }
-      if (!workingRec.proposition_role && workingRec.polarity !== "excluded") {
-        workingRec.proposition_role =
-          primaryProp?.relation === "exception_unless" ? "exception_gated" : "conditional_requirement";
+
+      if (isConfirmedRule) {
+        if (!workingRec.flags!.includes("BUSINESS_RULE")) {
+          workingRec.flags!.push("BUSINESS_RULE");
+        }
+        if (!workingRec.proposition_role && workingRec.polarity !== "excluded") {
+          workingRec.proposition_role =
+            primaryProp?.relation === "exception_unless"
+              ? "exception_gated"
+              : "conditional_business_rule";
+        }
+      } else {
+        workingRec.status = "unclear";
+        deterministicBlocked = true;
+        if (!workingRec.flags!.includes("CONDITIONAL")) workingRec.flags!.push("CONDITIONAL");
+        if (!workingRec.proposition_role && workingRec.polarity !== "excluded") {
+          workingRec.proposition_role =
+            primaryProp?.relation === "exception_unless"
+              ? "exception_gated"
+              : "conditional_requirement";
+        }
       }
     } else if (
       primaryProp?.relation === "contrast_but" &&
@@ -883,6 +926,17 @@ export function runGates(
       workingRec.condition_text = workingRec.condition_text ?? primaryProp.scopeQualifier;
       workingRec.proposition_role = "scoped_requirement";
       if (!workingRec.flags!.includes("SCOPED_RULE")) workingRec.flags!.push("SCOPED_RULE");
+    } else if (
+      classifyConditionalNature(quoteAndClause) === "confirmed_business_rule" &&
+      !TENTATIVE_PATTERN.test(quoteAndClause) &&
+      !ALTERNATIVE_PATTERN.test(quoteAndClause)
+    ) {
+      if (!workingRec.flags!.includes("BUSINESS_RULE")) {
+        workingRec.flags!.push("BUSINESS_RULE");
+      }
+      if (!workingRec.proposition_role && workingRec.polarity !== "excluded") {
+        workingRec.proposition_role = "conditional_business_rule";
+      }
     }
 
     // 2i) Unresolved alternatives ("either X or Y")

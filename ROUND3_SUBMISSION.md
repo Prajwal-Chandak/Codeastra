@@ -28,8 +28,8 @@
 | :--- | :--- | :--- |
 | **Product Completeness** | 25 | Full pipeline from zero-login intake -> Gemini/offline extraction -> Evidence Gates -> Contradictions -> Stress Test -> Mutation Lab -> Scope Lab -> Clarifications -> Blast Radius -> Negotiation -> DoD -> Brief + Translator + Manifest + Handover Capsule |
 | **Delivery of Three Committed Improvements** | 20 | All 3 compulsory Round 3 improvements preserved, audited ([`AUDIT_REPORT.md`](AUDIT_REPORT.md)), regression-tested, and verified live on Vercel & localhost |
-| **Reliability Under Normal Use** | 20 | `82/82` Vitest tests, `52/52` benchmark, `12/12` unseen domains, `10/10` hostile + `6/6` API failure injections + `429` rate limit, `0` console errors |
-| **Usability & Real-World Fit** | 20 | Dual Guided Mode (5 steps) + Purpose-Grouped Expert Mode (`Understand`, `Validate`, `Clarify`, `Plan`, `Deliver`), responsive `1280px` / `768px` / `390px` viewports, Light/Dark themes |
+| **Reliability Under Normal Use** | 20 | `93/93` Vitest tests, `52/52` benchmark, `12/12` unseen domains (`16.39ms` avg), `10/10` hostile + `6/6` API failure injections + `429` rate limit, `0` console errors |
+| **Usability & Real-World Fit** | 20 | Progressive 6-stage **Guided Mode** (default) + Purpose-Grouped **Expert Mode** (`Understand`, `Validate`, `Clarify`, `Plan`, `Deliver`), Client-View Final Brief default, Product Tour, responsive `1920px` / `1366px` / `768px` / `390px` viewports, Light/Dark themes |
 | **Documentation & Roadmap** | 15 | Updated `README.md`, `AUDIT_REPORT.md`, `ARCHITECTURE.md`, `ALGORITHMS.md`, `TEST_REPORT.md`, `CHANGELOG.md`, `PRODUCT_ROADMAP.md`, and `ROUND3_SUBMISSION.md` with honest observed results & limits |
 
 ---
@@ -38,4 +38,4 @@
 
 1. Open [https://briefready-beta-seven.vercel.app/](https://briefready-beta-seven.vercel.app/) (or the local Vite bundle) — lands directly in **Screen 0 Studio Intake**.
 2. Click any sample (e.g. **Restaurant**) or paste a client request (+ optional follow-up message), or choose **Import Capsule** to load a saved `.capsule.json`.
-3. Follow **Guided Mode** (Steps 1–5) or toggle **Expert** to inspect `Validate` (**Scope Stress Test**, **Mutation Lab**, **Reliability Lab**), `Clarify` (**Scope Lab**, **Clarifications**), `Plan` (**Blast Radius**, **Negotiation**, **Acceptance**), and `Deliver` (**Final Brief**, **5-Perspective Translator**, **SHA-256 Manifest**, **Handover Capsule**).
+3. Follow **Guided Mode** (Steps 1–6) or toggle **Expert** to inspect `Validate` (**Scope Stress Test**, **Mutation Lab**, **Reliability Lab**), `Clarify` (**Scope Lab**, **Clarifications**), `Plan` (**Blast Radius**, **Negotiation**, **Acceptance**), and `Deliver` (**Final Brief**, **5-Perspective Translator**, **SHA-256 Manifest**, **Handover Capsule**).

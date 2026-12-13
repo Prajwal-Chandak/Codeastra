@@ -24,7 +24,7 @@ BriefReady enables **zero-login, browser-first** requirement verification across
 
 Judges and new users land directly in **Screen 0 Intake** (zero login/onboarding), with instant sample loaders, PII redaction toggle, and **Import Capsule** entry point:
 
-- **Guided Mode (Default)**: A 5-step progression bar (*1. Inspect Scope & Conflicts → 2. Compare Ambiguous Choices → 3. Select Best Clarifications → 4. Review Acceptance Criteria → 5. Verify & Export Brief*) plus a dynamic **Next Best Action** pill driven directly by unresolved blockers.
+- **Guided Mode (Default)**: A progressive **6-stage journey** (*1. Project Summary → 2. Understood Scope → 3. Potential Problems → 4. Important Questions → 5. Plan Project → 6. Verified Brief*) with expandable details, contextual Back/Continue navigation, interactive Product Tour modal, and a dynamic **Next Best Action** pill driven directly by unresolved blockers.
 - **Expert Mode (One-Click Toggle)**: Exposes the purpose-grouped **11-panel Intelligence Studio** across collapsible Source Document, Workspace, and Evidence Inspector panes, keyboard shortcuts (`1`–`8`), and `Ctrl/Cmd + K` Command Palette—sharing **one canonical workspace state**:
   - **Understand**: `Overview` (Time Machine Diff & Restore), `Evidence Review` (Requirements, Passports, Conflicts, Silent Assumptions)
   - **Validate**: `Scope Stress Test`, `Mutation Lab`, `Reliability Lab` (Break Me + Gate Receipts)
@@ -88,11 +88,11 @@ flowchart TD
 ## 5. Verification Snapshot
 
 - **TypeScript (`npm run typecheck`)**: `0` errors
-- **Vitest (`npm test`)**: `91/91` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 24, `tests/enhancements.test.ts`: 9)
+- **Vitest (`npm test`)**: `93/93` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 26, `tests/enhancements.test.ts`: 9)
 - **Benchmark (`npm run benchmark`)**: `52/52` passed (`100.0%`)
-- **Unseen Real-World Evaluation (`scripts/evaluate-unseen.ts`)**: `12/12` domains passed
+- **Unseen Real-World Evaluation (`scripts/evaluate-unseen.ts`)**: `12/12` domains passed (`16.39 ms` avg)
 - **Hostile & Security QA (`scripts/phase3-qa.ts`)**: `10/10` hostile requests, `6/6` API failure injections, `429` rate-limit verification, zero leaked keys/localhost in `src/`, `api/`, or `dist/`
-- **Browser E2E (`https://briefready-beta-seven.vercel.app/` & `vite preview` at `http://localhost:4173/`)**: Verified live `/api/extract` Gemini extraction + offline fallback + all 3 Round 3 improvements + all 5 final enhancements (including full `46,856`-char Capsule export/tamper/import round-trip) across Desktop (`1280×800`), Tablet (`768×1024`), and Mobile (`390×844`) with `0` console errors. *(Note: `https://briefready-beta-seven.vercel.app/` hosts the prior pushed `main` commit until updated via git push.)*
+- **Browser E2E (`vite preview` at `http://localhost:4173/` & live `https://briefready-beta-seven.vercel.app/`)**: Verified CampusConnect 75% business-rule confirmation vs undecided auth/payment/hosting, all 6 Guided Mode stages, Expert Mode innovations, SHA-256 Manifest, Handover Capsule, Light/Dark themes, and zero overflow across `1920×1080`, `1366×768`, `768×1024`, and `390×844` with `0` console errors. *(Note: `https://briefready-beta-seven.vercel.app/` serves the earlier pushed `main` commit until updated via GitHub/Vercel deploy, as `git`/`gh`/`vercel` CLIs are not installed on this Windows host.)*
 
 See [AUDIT_REPORT.md](AUDIT_REPORT.md), [TEST_REPORT.md](TEST_REPORT.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ALGORITHMS.md](ALGORITHMS.md) for complete evidence and honest limitations.
 
