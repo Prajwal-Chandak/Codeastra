@@ -19,6 +19,7 @@ import type {
   RecordStatus,
   RequirementRecord,
   SilentAssumption,
+  SourceCoverageAudit,
 } from "../engine/types";
 import { ConflictResolutionPanel } from "./ConflictResolutionPanel";
 import { EvidencePassportPanel } from "./EvidencePassportPanel";
@@ -29,6 +30,7 @@ interface EvidenceTabProps {
   uiMode?: "guided" | "expert";
   records: RequirementRecord[];
   quarantined: QuarantinedRecord[];
+  sourceCoverage?: SourceCoverageAudit;
   acceptanceConditions: AcceptanceCondition[];
   conflicts: CrossMessageConflict[];
   onResolveConflict: (conflictId: string, action: ConflictResolutionAction) => void;
@@ -41,6 +43,8 @@ interface EvidenceTabProps {
   selectedRecordId: string | null;
   onSelectRecord: (id: string) => void;
   onConfirmRecord: (id: string) => void;
+  onBulkConfirmVerified?: (ids: string[]) => void;
+  onCaptureUnprocessedClause?: (clauseText: string) => void;
   onHoldRecord: (id: string) => void;
   onEditRecord: (id: string, newStatement: string) => void;
   onDismissAssumption: (id: string) => void;
@@ -60,6 +64,7 @@ export function EvidenceTab({
   uiMode = "guided",
   records,
   quarantined,
+  sourceCoverage,
   acceptanceConditions,
   conflicts,
   onResolveConflict,
@@ -72,6 +77,8 @@ export function EvidenceTab({
   selectedRecordId,
   onSelectRecord,
   onConfirmRecord,
+  onBulkConfirmVerified,
+  onCaptureUnprocessedClause,
   onHoldRecord,
   onEditRecord,
   onDismissAssumption,
@@ -157,6 +164,22 @@ export function EvidenceTab({
         <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <StatusStamp kind={getStampKind(rec)} compact />
+            {rec.superseded_by && (
+              <span
+                className="text-[10px] font-semibold px-1.5 py-0.5 rounded border"
+                style={{ borderColor: "var(--rule-strong)", color: "var(--ink-muted)" }}
+              >
+                Superseded
+              </span>
+            )}
+            {rec.polarity === "tentative" && !rec.superseded_by && (
+              <span
+                className="text-[10px] font-semibold px-1.5 py-0.5 rounded border"
+                style={{ borderColor: "var(--amber)", color: "var(--amber)" }}
+              >
+                Optional / Deferred
+              </span>
+            )}
             <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
               {isGuided ? friendlyCategoryLabel(rec.category) : rec.category}
             </span>
@@ -454,8 +477,105 @@ export function EvidenceTab({
               {groupByCategory ? "By Area" : "All Rows"}
             </button>
           )}
+          {!readOnly &&
+            onBulkConfirmVerified &&
+            (() => {
+              const eligibleIds = filteredRecords
+                .filter(
+                  (r) =>
+                    r.status === "unclear" &&
+                    r.provenance !== "builder_proposed" &&
+                    !r.user_edited &&
+                    r.evidence_valid !== false &&
+                    !r.stale_evidence &&
+                    Boolean(r.offsets) &&
+                    !r.superseded_by &&
+                    r.polarity !== "tentative" &&
+                    !r.flags?.includes("CONTRADICTION") &&
+                    !r.flags?.includes("ALTERNATIVE") &&
+                    !r.flags?.includes("VAGUE_NFR")
+                )
+                .map((r) => r.id);
+              if (eligibleIds.length === 0) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => onBulkConfirmVerified(eligibleIds)}
+                  className="px-2.5 py-1 rounded text-[11px] font-semibold border interactive-chip"
+                  style={{
+                    borderColor: "var(--teal)",
+                    color: "var(--teal)",
+                    backgroundColor: "var(--teal-soft)",
+                  }}
+                  title="Bulk-confirm ONLY unblocked rows backed by valid client quotes (never bypasses Evidence Gates)"
+                >
+                  Confirm Quote-Verified ({eligibleIds.length})
+                </button>
+              );
+            })()}
         </div>
       </div>
+
+      {/* Phase 1 Source Coverage Audit Strip */}
+      {sourceCoverage && sourceCoverage.totalClauses > 0 && (
+        <div
+          className="px-3.5 py-2.5 rounded border text-xs space-y-2"
+          style={{
+            borderColor: sourceCoverage.unprocessedCount > 0 ? "var(--amber)" : "var(--rule)",
+            backgroundColor: "var(--paper-bg)",
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium" style={{ color: "var(--ink)" }}>
+              Source Coverage Audit:{" "}
+              <strong style={{ color: "var(--teal)" }}>
+                {sourceCoverage.coveredCount} / {sourceCoverage.totalClauses}
+              </strong>{" "}
+              source clause(s) accounted
+            </span>
+            {sourceCoverage.unprocessedCount > 0 ? (
+              <span className="text-[11px] font-medium" style={{ color: "var(--amber)" }}>
+                {sourceCoverage.unprocessedCount} unprocessed clause(s) flagged below
+              </span>
+            ) : (
+              <span className="text-[11px]" style={{ color: "var(--teal)" }}>
+                All meaningful clauses traced
+              </span>
+            )}
+          </div>
+          {sourceCoverage.unprocessedCount > 0 && (
+            <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: "var(--rule)" }}>
+              {sourceCoverage.clauses
+                .filter((c) => c.status === "unprocessed")
+                .map((c) => (
+                  <div
+                    key={c.clauseId}
+                    className="flex flex-wrap items-center justify-between gap-2 p-2 rounded border"
+                    style={{ borderColor: "var(--amber)", backgroundColor: "var(--amber-soft)" }}
+                  >
+                    <span className="text-xs font-serif-paper italic" style={{ color: "var(--ink)" }}>
+                      &ldquo;{c.text}&rdquo;
+                    </span>
+                    {!readOnly && onCaptureUnprocessedClause && (
+                      <button
+                        type="button"
+                        onClick={() => onCaptureUnprocessedClause(c.text)}
+                        className="px-2 py-1 rounded border text-[11px] font-semibold interactive-chip shrink-0"
+                        style={{
+                          borderColor: "var(--amber)",
+                          color: "var(--amber)",
+                          backgroundColor: "var(--paper-elevated)",
+                        }}
+                      >
+                        Capture Draft [Unconfirmed]
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Ambiguity Radar Inline Strip */}
       {ambiguities.length > 0 && (

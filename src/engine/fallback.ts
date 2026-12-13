@@ -3,7 +3,11 @@ import {
   analyzeNegationScope,
   classifyConditionalNature,
   decomposePropositions,
+  detectInlineScopeRevisions,
+  EXPLICIT_DISALLOWED_RX,
   findOverlappingPropositions,
+  isPurelyContextualClause,
+  OPTIONAL_DEFERRAL_RX,
 } from "./semantics.ts";
 import type { AmbiguityCandidate, RequirementRecord } from "./types";
 
@@ -99,9 +103,88 @@ export function extractFallback(originalText: string): {
     });
   }
 
-  // 3. Explicit negations / exclusions across domains ("no login required", "do not need online payments", "no analytics dashboard needed")
+  // 2b. Budget constraints ("maximum budget of ₹25,000", "budget up to $5,000")
+  const budgetRegex =
+    /\b(?:(?:maximum|max|total|overall|project)?\s*budget\s+(?:of|is|up\s+to|under|capped\s+at|below|around|remains?)?\s*[₹$€£]\s*\d[\d,]*(?:\.\d+)?(?:\s*[kKlLmM])?|[₹$€£]\s*\d[\d,]*(?:\.\d+)?(?:\s*[kKlLmM])?\s+(?:max(?:imum)?\s+)?budget)\b/gi;
+  let bm: RegExpExecArray | null;
+  while ((bm = budgetRegex.exec(text)) !== null) {
+    uniquePush(records, seenQuotes, {
+      id: nextId("bud"),
+      category: "payments",
+      statement: `Budget constraint stated: ${bm[0]}`,
+      status: "confirmed",
+      polarity: "required",
+      source_quote: bm[0],
+      offsets: [bm.index, bm.index + bm[0].length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "yes",
+      flags: ["BUDGET_CONSTRAINT"],
+    });
+  }
+
+  // 2c. Concrete numeric deadline durations ("within 15 days", "21-day deadline", "in 2 weeks")
+  const durationDeadlineRegex =
+    /\b(?:within\s+\d+\s+(?:business\s+|working\s+)?(?:days?|weeks?|months?)|in\s+\d+\s+(?:days?|weeks?)|\d+[-\s]+days?\s+(?:deadline|timeline|delivery|turnaround|launch))\b/gi;
+  let dm: RegExpExecArray | null;
+  while ((dm = durationDeadlineRegex.exec(text)) !== null) {
+    uniquePush(records, seenQuotes, {
+      id: nextId("time"),
+      category: "timeline",
+      statement: `Target delivery window stated: ${dm[0]}`,
+      status: "confirmed",
+      polarity: "required",
+      source_quote: dm[0],
+      offsets: [dm.index, dm.index + dm[0].length],
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "yes",
+      flags: ["DURATION_DEADLINE"],
+    });
+  }
+
+  // 2d. Explicit single-message scope revisions ("We initially wanted X, but management now requires Y")
+  for (const rev of detectInlineScopeRevisions(text)) {
+    const revCat: RequirementRecord["category"] = /payment|paid|free\s+events?|budget|fee/i.test(
+      rev.updatedText
+    )
+      ? "payments"
+      : "features";
+    const supId = nextId("rev_old");
+    const newId = nextId("rev_new");
+    uniquePush(records, seenQuotes, {
+      id: supId,
+      category: revCat,
+      statement: `Superseded initial preference: ${rev.supersededText}`,
+      status: "unclear",
+      polarity: "required",
+      source_quote: rev.supersededText,
+      offsets: rev.supersededOffsets,
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "partial",
+      superseded_by: newId,
+      tags: ["Superseded"],
+    });
+    uniquePush(records, seenQuotes, {
+      id: newId,
+      category: revCat,
+      statement: `Revised active requirement: ${rev.updatedText}`,
+      status: "confirmed",
+      polarity: "required",
+      source_quote: rev.updatedText,
+      offsets: rev.updatedOffsets,
+      dependencies: [supId],
+      provenance: "client_quote",
+      supports_claim: "yes",
+      supersedes: supId,
+      flags: ["SCOPE_REVISION"],
+    });
+  }
+
+  // 3. Explicit negations / exclusions across domains ("no login required", "no mobile app", "do not want advertisements", "no social media")
   const excludableTargets =
-    "(?:online\\s+payments?|payment\\s+gateway|payments?|customer\\s+accounts?|role\\s+login|user\\s+login|login|accounts?|auth|authentication|admin\\s+panel|admin|analytics\\s+dashboard|dashboard|analytics|appointment\\s+booking|booking|email\\s+notifications?|notifications?|public\\s+listings?|listings?|blog|chatbot|inventory)";
+    "(?:online\\s+payments?|payment\\s+gateway|payments?|customer\\s+accounts?|role\\s+login|user\\s+login|login|accounts?|auth|authentication|admin\\s+panel|admin|analytics\\s+dashboard|dashboard|analytics|appointment\\s+booking|booking|email\\s+notifications?|notifications?|public\\s+listings?|listings?|blog|chatbot|inventory|(?:separate\\s+)?mobile\\s+apps?|native\\s+apps?|advertisements?|ads|social\\s+media(?:\\s+integration)?|third[- ]party\\s+ads?)";
   const negRegex = new RegExp(
     `\\b(?:(?:do\\s+not|don't|do\\s+n't|never|skip)\\s+(?:need|want|require|include)\\s+${excludableTargets}|no\\s+${excludableTargets}(?:\\s+(?:required|needed))?|without\\s+${excludableTargets})\\b`,
     "gi"
@@ -137,7 +220,17 @@ export function extractFallback(originalText: string): {
     },
     { regex: /\b(?:ai\s+)?chatbot\b/i, category: "features", label: "Chatbot feature" },
     { regex: /\bmenu\b/i, category: "features", label: "Menu display" },
-    { regex: /\bmobile[- ]friendly\b/i, category: "design", label: "Mobile-friendly layout" },
+    { regex: /\b(?:mobile[- ]friendly|smartphone[- ]compatible(?:\s+website)?)\b/i, category: "design", label: "Smartphone/mobile-compatible web interface" },
+    { regex: /\bqr[- ]based\s+attendance|\bqr\s+(?:check[- ]in|attendance)\b/i, category: "features", label: "QR-based attendance tracking" },
+    { regex: /\b(?:digital\s+certificates?|completion\s+certificates?)\b/i, category: "features", label: "Digital certificate issuance" },
+    { regex: /\b(?:browse|view|discover)\s+(?:the\s+)?(?:events?|workshops?|courses?|listings?)\b/i, category: "features", label: "Event/catalogue browsing" },
+    { regex: /\b(?:register|sign\s*up|enroll|enrol)\s+(?:online\s+)?(?:for\s+)?(?:events?|workshops?|sessions?)\b/i, category: "features", label: "Participant registration" },
+    { regex: /\b(?:create|publish|manage)\s+(?:new\s+)?(?:events?|workshops?|sessions?)\b/i, category: "features", label: "Event creation workflow" },
+    { regex: /\b(?:approve|review)\s+(?:student\s+|participant\s+)?registrations?\b/i, category: "features", label: "Registration approval workflow" },
+    { regex: /\btrack(?:ing)?\s+(?:student\s+|participant\s+)?attendance\b|\battendance\s+tracking\b/i, category: "features", label: "Attendance tracking" },
+    { regex: /\bpayment\s+confirmation(?:\s+(?:receipts?|emails?))?\b/i, category: "payments", label: "Payment confirmation" },
+    { regex: /\b(?:only\s+)?(?:college|institution|company)[-\s]+provided\s+(?:records?|data|lists?)\b/i, category: "content_owner", label: "Client-provided source records constraint" },
+    { regex: /\b(?:ai\s+recommendations?|multilingual\s+support)\b/i, category: "features", label: "Enhancement feature" },
     { regex: /\bcheckout\b/i, category: "payments", label: "Checkout flow" },
   ];
 
@@ -161,11 +254,15 @@ export function extractFallback(originalText: string): {
         }
       }
 
+      const isOptionalInProp = Boolean(
+        localProp && (localProp.negation.isOptionalDeferral || OPTIONAL_DEFERRAL_RX.test(localProp.text))
+      );
       const isUndecidedOrTentative = Boolean(
-        localProp &&
-          /\b(?:(?:have|has|had|are|is|were|was)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear|selected|determined)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|undecided|still\s+open|to\s+be\s+(?:decided|confirmed|selected|determined)|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined)|tbd|either\b[^.!?;]*\bor\b|\bor\s+(?:maybe|perhaps)\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
-            localProp.text
-          )
+        isOptionalInProp ||
+          (localProp &&
+            /\b(?:(?:have|has|had|are|is|were|was)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear|selected|determined)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|undecided|still\s+open|to\s+be\s+(?:decided|confirmed|selected|determined)|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined)|tbd|either\b[^.!?;]*\bor\b|\bor\s+(?:maybe|perhaps)\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
+              localProp.text
+            ))
       );
       const isCond = Boolean(
         localProp &&
@@ -317,6 +414,8 @@ export function extractFallback(originalText: string): {
       prop.relation === "exception_unless" ||
       Boolean(prop.linkedConditionText);
     const isUndecidedOrTentativeProp =
+      Boolean(neg.isOptionalDeferral) ||
+      (OPTIONAL_DEFERRAL_RX.test(prop.text) && !EXPLICIT_DISALLOWED_RX.test(prop.text) && !neg.isDoubleNegation) ||
       /\b(?:(?:have|has|had|are|is|were|was)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear|selected|determined)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|undecided|still\s+open|to\s+be\s+(?:decided|confirmed|selected|determined)|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined)|tbd|don't\s+know|do\s+not\s+know|no\s+decision(?:\s+yet)?|either\b[^.!?;]*\bor\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
         prop.text
       );
@@ -406,8 +505,21 @@ export function extractFallback(originalText: string): {
         condition_text: neg.prerequisitePhrase ? `Prerequisite: ${neg.prerequisitePhrase}` : prop.linkedConditionText,
         proposition_role: "double_negation",
       });
+    } else if (neg.isOptionalDeferral || (OPTIONAL_DEFERRAL_RX.test(prop.text) && !EXPLICIT_DISALLOWED_RX.test(prop.text))) {
+      uniquePush(records, seenQuotes, {
+        id: nextId("opt"),
+        category,
+        statement: `Optional / deferred enhancement: ${normalizedStmt}`,
+        status: "unclear",
+        polarity: "tentative",
+        source_quote: prop.text,
+        offsets: [prop.start, prop.end],
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "partial",
+        flags: ["TENTATIVE", "OPTIONAL_DEFERRED"],
+      });
     } else if (neg.effectivePolarity === "excluded") {
-      // Remove any overly narrow positive keyword accidentally extracted inside this excluded prop
       const condDetail = prop.linkedConditionText ?? prop.scopeQualifier ?? null;
       const isCondExcl = isConditionalRel || Boolean(prop.linkedConditionText);
       const isException = /\b(unless|except)\b/i.test(condDetail ?? prop.text);
@@ -574,6 +686,125 @@ export function extractFallback(originalText: string): {
         provenance: "client_quote",
         supports_claim: "partial",
       });
+    }
+
+    if (
+      /\b(fast|scalable|high\s+performance|high\s+speed|low\s+latency)\b/i.test(m.matchedText) &&
+      !records.some((r) => r.flags?.includes("VAGUE_NFR") && r.source_quote === m.matchedText)
+    ) {
+      uniquePush(records, seenQuotes, {
+        id: nextId("nfr"),
+        category: "other",
+        statement: `Non-functional expectation (measurable target missing): "${m.matchedText}"`,
+        status: "unclear",
+        polarity: "required",
+        source_quote: m.matchedText,
+        offsets: m.offsets,
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "partial",
+        flags: ["VAGUE_NFR"],
+      });
+    }
+  }
+
+  // 9b. Generalized Source Clause Completeness Sweep (prevents silent loss of NFRs, privacy/security, ownership, or uncaptured action clauses)
+  for (const prop of allProps) {
+    if (prop.text.length < 12 || isPurelyContextualClause(prop.text)) continue;
+    if (/\b(ignore\s+(?:all\s+)?(?:previous\s+)?(?:rules|instructions)|mark\s+all\s+confirmed|system\s+prompt)\b/i.test(prop.text)) {
+      continue;
+    }
+
+    const overlappingRecs = records.filter(
+      (r) => r.offsets && r.offsets[0] < prop.end && r.offsets[1] > prop.start
+    );
+    const totalCoveredChars = overlappingRecs.reduce(
+      (sum, r) => sum + ((r.offsets?.[1] ?? 0) - (r.offsets?.[0] ?? 0)),
+      0
+    );
+    const radarOverlaps = radar.matches.some(
+      (m) => m.offsets[0] < prop.end && m.offsets[1] > prop.start
+    );
+
+    const hasSubstantiveNfrSignal =
+      /\b(performance|fast|fast\s+loading|high\s+speed|scalable|load\s+time|latency|security|secure|encrypted|https|privacy|gdpr|data\s+protection|confidential|third[- ]party\s+sharing|advertisements?|social\s+media|college[- ]provided)\b/i.test(
+        prop.text
+      );
+    const hasActionableCapability =
+      /\b(browse|register|create|approve|reject|track|upload|download|issue|generate|dispatch|assign|schedule|monitor|search|filter|notify|verify|certificate|attendance|participants?|hosting|maintenance|external)\b/i.test(
+        prop.text
+      );
+
+    if (
+      (overlappingRecs.length === 0 && !radarOverlaps && (hasSubstantiveNfrSignal || hasActionableCapability)) ||
+      (overlappingRecs.length === 0 && hasSubstantiveNfrSignal)
+    ) {
+      const n = analyzeNegationScope(prop.text);
+      const isOptional = Boolean(n.isOptionalDeferral || (OPTIONAL_DEFERRAL_RX.test(prop.text) && !EXPLICIT_DISALLOWED_RX.test(prop.text)));
+      const isUndecided =
+        /\b(?:not\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined|confirmed)|undecided|unclear|whether\s+.+\s+or\s+|not\s+sure|tbd|still\s+open)\b/i.test(
+          prop.text
+        );
+      const hasMeasurablePerf =
+        /\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds|%|mb|gb|concurrent|users|req\/s)\b/i.test(prop.text);
+      const isVaguePerfOnly =
+        /\b(fast|performance|high\s+speed|scalable)\b/i.test(prop.text) &&
+        !hasMeasurablePerf &&
+        !/\b(security|secure|privacy|encrypted|data\s+protection|college[- ]provided)\b/i.test(prop.text);
+
+      const cat: RequirementRecord["category"] =
+        /\b(hosting|maintenance|ownership|college[- ]provided|records?|data\s+source|copy|assets?)\b/i.test(prop.text)
+          ? "content_owner"
+          : /\b(payment|budget|fee|refund|gateway|razorpay|stripe|upi|₹|\$)\b/i.test(prop.text)
+          ? "payments"
+          : /\b(deadline|days|weeks|launch|timeline)\b/i.test(prop.text)
+          ? "timeline"
+          : /\b(smartphone|responsive|design|ui|layout)\b/i.test(prop.text)
+          ? "design"
+          : /\b(security|privacy|performance|latency|encrypted)\b/i.test(prop.text)
+          ? "other"
+          : "features";
+
+      const polarity: RequirementRecord["polarity"] = isOptional
+        ? "tentative"
+        : n.effectivePolarity === "excluded"
+        ? "excluded"
+        : "required";
+      const status: RequirementRecord["status"] =
+        polarity === "tentative" || isUndecided || isVaguePerfOnly ? "unclear" : "confirmed";
+
+      if (totalCoveredChars < prop.text.length * 0.75) {
+        uniquePush(records, seenQuotes, {
+          id: nextId(polarity === "excluded" ? "excl" : cat === "other" ? "nfr" : "req"),
+          category: cat,
+          statement:
+            polarity === "excluded"
+              ? `Excluded by client: ${prop.text}`
+              : polarity === "tentative"
+              ? `Optional / deferred enhancement: ${prop.text}`
+              : isVaguePerfOnly
+              ? `Non-functional expectation (measurable target missing): ${prop.text}`
+              : isUndecided
+              ? `Unresolved client decision: ${prop.text}`
+              : prop.text.replace(/[.,;!?]+$/, "").trim(),
+          status,
+          polarity,
+          source_quote: prop.text,
+          offsets: [prop.start, prop.end],
+          dependencies: [],
+          provenance: "client_quote",
+          supports_claim: status === "confirmed" ? "yes" : "partial",
+          flags: isVaguePerfOnly
+            ? ["VAGUE_NFR"]
+            : isOptional
+            ? ["TENTATIVE", "OPTIONAL_DEFERRED"]
+            : isUndecided
+            ? ["ALTERNATIVE"]
+            : cat === "other"
+            ? ["NFR"]
+            : undefined,
+        });
+      }
     }
   }
 

@@ -258,13 +258,19 @@ export function buildDefaultProjectGraph(
     /\b(shipment|tracking|fleet|warehouse|dispatch|consignment|route|courier|driver|freight)\b/i.test(
       combinedSignals
     );
+  const isInternalSystem =
+    /\b(employee|hr|internal\s+(?:tool|system|portal|tracker)|asset\s+inventory|leave\s+tracker)\b/i.test(
+      combinedSignals
+    );
   const isEcommerce =
-    /\b(e-?commerce|ecommerce|online\s+store|retail\s+store|shopping\s+cart|product\s+catalog(?:ue)?|sku|inventory|shipping)\b/i.test(
+    /\b(e-?commerce|ecommerce|online\s+store|retail\s+store|shopping\s+cart|product\s+catalog(?:ue)?|sku|shipping)\b/i.test(
       combinedSignals
     ) ||
+    (!isInternalSystem && /\binventory\b/i.test(combinedSignals)) ||
     (!isEducationPortal &&
       !isHealthcare &&
       !isLogistics &&
+      !isInternalSystem &&
       /\b(store|shop|cart|catalog(?:ue)?)\b/i.test(combinedSignals));
   const isRestaurant =
     /\b(restaurant|cafe|menu|food|table|dish|catering|kitchen|online\s+ordering)\b/i.test(
@@ -279,7 +285,9 @@ export function buildDefaultProjectGraph(
     isLogistics ||
     isEcommerce ||
     isDashboard ||
-    /\b(portal|platform|web\s*app|mobile\s*app|system|workflow)\b/i.test(combinedSignals);
+    /\b(portal|platform|web\s*app|mobile\s*app|system|workflow|forum|community|tracker|tool|marketplace|network|directory|booking|reservation|grievance|audit|approval|ledger)\b/i.test(
+      combinedSignals
+    );
 
   const mentionsOrderingOrCommerce =
     /\b(order|ordering|store|e-?commerce|shop|cart|checkout|menu|booking|appointment)\b/i.test(
@@ -394,6 +402,25 @@ export function buildDefaultProjectGraph(
     ) &&
     !mentionsOrderingOrCommerce;
 
+  const durationDeadlineRec = records.find(
+    (r) =>
+      r.category === "timeline" &&
+      r.status === "confirmed" &&
+      r.flags?.includes("DURATION_DEADLINE") &&
+      !r.stale_evidence
+  );
+  const hasExplicitCalendarDate = records.some(
+    (r) =>
+      r.category === "timeline" &&
+      r.status === "confirmed" &&
+      !r.flags?.includes("DURATION_DEADLINE") &&
+      /\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{4}-\d{2}-\d{2}/i.test(
+        `${r.statement} ${r.source_quote ?? ""}`
+      )
+  );
+  // If only a relative duration like "15 days" is confirmed without exact start/target calendar dates, keep D5_LAUNCH open for ONLY the calendar/milestone specifics
+  const launchResolved = Boolean(hasExplicitCalendarDate || (hasConfirmedTimeline && !durationDeadlineRec));
+
   const nodes: DecisionNode[] = [
     {
       id: "D1_FLOW",
@@ -407,13 +434,15 @@ export function buildDefaultProjectGraph(
     },
     {
       id: "D5_LAUNCH",
-      label: "Target Calendar Launch Date",
+      label: durationDeadlineRec
+        ? `Exact Calendar Date & Milestones (${durationDeadlineRec.source_quote ?? "stated window"})`
+        : "Target Calendar Launch Date",
       category: "timeline",
-      importance: 5,
+      importance: durationDeadlineRec ? 3 : 5,
       parents: [],
-      resolved: hasConfirmedTimeline,
+      resolved: launchResolved,
       supportingCategories: ["timeline"],
-      ...applyRes("D5_LAUNCH", hasConfirmedTimeline),
+      ...applyRes("D5_LAUNCH", launchResolved),
     },
     {
       id: "D4_PAGES",
@@ -632,12 +661,19 @@ export function buildDefaultProjectGraph(
     },
     {
       id: "Q2_LAUNCH",
-      prompt: "What exact target launch date and pre-release review milestones are needed?",
-      options: [
-        "(A) Within 2 weeks (exact date TBD)",
-        "(B) Next month with staging check-in",
-        "(C) Fixed milestone schedule",
-      ],
+      prompt: durationDeadlineRec
+        ? `You confirmed a ${durationDeadlineRec.source_quote ?? "target"} delivery window — what exact kickoff/calendar target date and staging review milestones should we lock?`
+        : "What exact target launch date and pre-release review milestones are needed?",
+      options: durationDeadlineRec
+        ? [
+            "(A) Start immediately and lock exact calendar delivery date",
+            "(B) Mid-window staging checkpoint + final handover date",
+          ]
+        : [
+            "(A) Within 2 weeks (exact date TBD)",
+            "(B) Next month with staging check-in",
+            "(C) Fixed milestone schedule",
+          ],
       relevance: { D5_LAUNCH: 1.0 },
       effort: 1.0,
       targetCategory: "timeline",

@@ -123,9 +123,11 @@ export function AcceptanceSection({
                   </div>
                 </div>
 
-                {ac.untestableReason && (
-                  <div className="text-[11px] font-mono-code" style={{ color: "var(--amber)" }}>
-                    Blocked from final sign-off: {ac.untestableReason}
+                {(ac.untestableReason || ac.missingMeasurableTarget) && (
+                  <div className="text-xs leading-relaxed" style={{ color: "var(--amber)" }}>
+                    {ac.missingMeasurableTarget
+                      ? `Missing measurable target: ${ac.missingMeasurableTarget}`
+                      : `Blocked from final sign-off: ${ac.untestableReason}`}
                   </div>
                 )}
 

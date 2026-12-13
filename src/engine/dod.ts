@@ -182,15 +182,15 @@ function buildRequirementSpecificCriteria(rec: RequirementRecord): BuiltPair {
     return {
       primary: {
         given: `${actor.charAt(0).toUpperCase() + actor.slice(1)} meets ${
-          isAtLeast ? `at least ${thresholdLabel}` : `no more than ${thresholdLabel}`
-        } (${rec.condition_text ?? rec.source_quote ?? rec.statement})`,
-        when: "The system evaluates eligibility against recorded activity",
-        then: `The system marks the record eligible and grants ${subjectOutcome}`,
+          isAtLeast ? "equal to or above" : "at or below"
+        } ${thresholdLabel} (${rec.condition_text ?? rec.source_quote ?? rec.statement})`,
+        when: "The system evaluates eligibility at threshold against all confirmed rules",
+        then: `The ${thresholdLabel} eligibility check passes (provided any co-existing role/eligibility conditions are also met), granting ${subjectOutcome}`,
       },
       boundary: {
         given: `${actor.charAt(0).toUpperCase() + actor.slice(1)} records ${belowValue} (outside threshold ${thresholdLabel})`,
         when: "Eligibility verification executes on that record",
-        then: `The system marks the record ineligible and withholds ${subjectOutcome} until ${thresholdLabel} is satisfied`,
+        then: `The system marks the record ineligible ${isAtLeast ? "below" : "above"} ${thresholdLabel} and withholds ${subjectOutcome} until ${thresholdLabel} is satisfied`,
       },
     };
   }
@@ -244,6 +244,20 @@ function buildRequirementSpecificCriteria(rec: RequirementRecord): BuiltPair {
     };
   }
 
+  // 4b) General explicit client exclusion verification check (verify excluded functionality is NOT introduced)
+  if (rec.polarity === "excluded" && rec.status === "confirmed" && !/\bfree\s+events?\b/i.test(combined)) {
+    const excludedSubject = rec.statement
+      .replace(/^(?:Excluded by client|Scoped exclusion|Conditional exclusion):\s*/i, "")
+      .trim();
+    return {
+      primary: {
+        given: `A complete release build is reviewed against out-of-scope exclusions ("${excludedSubject}")`,
+        when: "All navigation, UI components, and integrations are inspected",
+        then: `The excluded functionality (${excludedSubject}) is completely absent and cannot be triggered`,
+      },
+    };
+  }
+
   // 5) Sign-in / SSO / college email / login rule
   if (/\b(login|sign\s*in|college\s+email|otp|sso|oauth|biometric|accounts?)\b/i.test(combined)) {
     const cleanQuote = rec.source_quote ?? rec.statement;
@@ -281,7 +295,22 @@ function buildRequirementSpecificCriteria(rec: RequirementRecord): BuiltPair {
   };
 }
 
-function checkUntestableReason(rec: RequirementRecord): string | undefined {
+function detectMissingMeasurableTarget(rec: RequirementRecord): string | undefined {
+  if (rec.flags?.includes("VAGUE_NFR")) {
+    return "No measurable quantitative target (e.g., latency ms, throughput, or SLA %) was specified — confirm measurable benchmark instead of inventing one.";
+  }
+  const combined = `${rec.statement} ${rec.source_quote ?? ""}`;
+  if (
+    /\b(fast|high\s+performance|high\s+speed|latency|scalable|responsive\s+under\s+load)\b/i.test(combined) &&
+    !/\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds|%|users|req\/s)\b/i.test(combined)
+  ) {
+    return "Performance expectation lacks an explicit numeric metric — clarify acceptable response/load target with client.";
+  }
+  return undefined;
+}
+
+function checkUntestableReason(rec: RequirementRecord, missingTarget?: string): string | undefined {
+  if (missingTarget) return missingTarget;
   if (rec.stale_evidence || (rec.user_edited && !rec.verified)) {
     return "Untestable until edited statement is re-verified with client.";
   }
@@ -308,8 +337,8 @@ function checkUntestableReason(rec: RequirementRecord): string | undefined {
 
 /**
  * Deterministically compiles observable, requirement-specific Given–When–Then
- * Acceptance Conditions (including positive & negative boundary conditions where
- * verified thresholds/exceptions apply). Always starts as `"proposed"` until approved.
+ * Acceptance Conditions (including positive & negative boundary conditions and
+ * exclusion verification where verified rules apply). Always starts `"proposed"`.
  */
 export function compileAcceptanceConditions(
   records: RequirementRecord[],
@@ -319,19 +348,13 @@ export function compileAcceptanceConditions(
   const result: AcceptanceCondition[] = [];
 
   for (const rec of records) {
-    // Missing decisions stay out; purely excluded features do not get build specs EXCEPT verified conditional exclusions / exception rules
     if (rec.status === "missing") continue;
-    const isVerifiableExclusionRule =
-      rec.polarity === "excluded" &&
-      rec.status === "confirmed" &&
-      Boolean(
-        rec.flags?.includes("BUSINESS_RULE") ||
-          rec.flags?.includes("EXCEPTION_GATED") ||
-          rec.flags?.includes("CONDITIONAL_EXCLUSION")
-      );
-    if (rec.polarity === "excluded" && !isVerifiableExclusionRule) continue;
+    // Allow explicit confirmed exclusions & verifiable conditional/exception rules to emit non-introduction verification criteria
+    const isConfirmedExclusion = rec.polarity === "excluded" && rec.status === "confirmed";
+    if (rec.polarity === "excluded" && !isConfirmedExclusion) continue;
 
-    const untestableReason = checkUntestableReason(rec);
+    const missingMeasurableTarget = detectMissingMeasurableTarget(rec);
+    const untestableReason = checkUntestableReason(rec, missingMeasurableTarget);
     const built = buildRequirementSpecificCriteria(rec);
     const variants: Array<{
       id: string;
@@ -358,7 +381,11 @@ export function compileAcceptanceConditions(
           ...prev,
           status: nextStatus,
           requirementStatement: displayStmt,
+          given: statementChanged ? v.spec.given : prev.given,
+          when: statementChanged ? v.spec.when : prev.when,
+          then: statementChanged ? v.spec.then : prev.then,
           untestableReason,
+          missingMeasurableTarget,
           needsReview: prev.needsReview || statementChanged,
         });
       } else {
@@ -372,6 +399,7 @@ export function compileAcceptanceConditions(
           status: "proposed",
           needsReview: false,
           untestableReason,
+          missingMeasurableTarget,
         });
       }
     }

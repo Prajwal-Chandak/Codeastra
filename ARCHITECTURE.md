@@ -5,7 +5,7 @@
 BriefReady enforces an absolute trust boundary between **candidate extraction** (LLM or local regex heuristics) and **scope verification, graph planning, simulation, feasibility analysis, mutation testing, and compilation**:
 
 1. **Untrusted Extraction Layer (`src/server/extract.ts` → `api/extract.js`, `src/engine/fallback.ts`)**
-   - At most 1 `/api/extract` call per analysis (+ max 1 JSON repair inside a 12s `AbortController` ceiling).
+   - At most 1 `/api/extract` call per analysis (+ max 1 bounded retry for transient `502/503/504` / `thinkingConfig` fallback or 1 JSON repair inside a 12s `AbortController` ceiling), returning `modelUsed` & `durationMs` telemetry with `thinkingConfig: { thinkingBudget: 0 }` on `gemini-2.5-*` and `gemini-3.x-*` Flash / Flash-Lite models (`maxOutputTokens: 2560`).
    - Output is strictly bounded and validated by `LlmExtractionSchema` ([`src/engine/schema.ts`](src/engine/schema.ts)).
    - Client-side PII masking tokens (`[EMAIL_N]`, `[PHONE_N]`, `[AMOUNT_N]`) applied prior to optional online calls are deterministically restored on both `records` and `ambiguity_candidates` before entering local gates (`restorePiiTokens`).
    - Never emits final briefs or alters confirmation invariants.

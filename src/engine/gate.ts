@@ -5,11 +5,15 @@ import {
 } from "./recovery.ts";
 import { RequirementRecordSchema } from "./schema.ts";
 import {
+  EXPLICIT_DISALLOWED_RX,
+  OPTIONAL_DEFERRAL_RX,
   analyzeNegationScope,
   areComplementaryConditionalPair,
   checkDomainActorRoleMismatch,
   classifyConditionalNature,
+  decomposePropositions,
   findOverlappingPropositions,
+  isPurelyContextualClause,
 } from "./semantics.ts";
 import type {
   ContradictionPair,
@@ -17,6 +21,9 @@ import type {
   QuarantinedRecord,
   RequirementRecord,
   RevisionEntry,
+  SourceClauseCoverageStatus,
+  SourceCoverageAudit,
+  SourceCoverageClause,
 } from "./types.ts";
 
 const TENTATIVE_PATTERN =
@@ -757,18 +764,33 @@ export function runGates(
       if (inferred !== "unspecified") workingRec.actor = inferred;
     }
 
-    // 2f) Localized proposition negation & double-negation guard
+    // 2f) Localized proposition negation, optional deferral & double-negation guard
     const quoteNeg = analyzeNegationScope(workingRec.source_quote!);
     const clauseNeg = primaryProp
       ? primaryProp.negation
       : analyzeNegationScope(clause);
 
+    const isOptionalDeferral =
+      Boolean(quoteNeg.isOptionalDeferral || clauseNeg.isOptionalDeferral) ||
+      (OPTIONAL_DEFERRAL_RX.test(quoteAndClause) && !EXPLICIT_DISALLOWED_RX.test(quoteAndClause));
+
     const isDoubleNeg = quoteNeg.isDoubleNegation || clauseNeg.isDoubleNegation;
     const hasLocalExclusion =
       !isDoubleNeg &&
+      !isOptionalDeferral &&
       (quoteNeg.effectivePolarity === "excluded" || clauseNeg.effectivePolarity === "excluded");
 
-    if (isDoubleNeg) {
+    if (isOptionalDeferral && !isDoubleNeg) {
+      if (workingRec.polarity === "excluded") {
+        workingRec.polarity = "tentative";
+      } else {
+        workingRec.polarity = "tentative";
+      }
+      workingRec.status = "unclear";
+      deterministicBlocked = true;
+      if (!workingRec.flags!.includes("TENTATIVE")) workingRec.flags!.push("TENTATIVE");
+      if (!workingRec.flags!.includes("OPTIONAL_DEFERRED")) workingRec.flags!.push("OPTIONAL_DEFERRED");
+    } else if (isDoubleNeg) {
       if (workingRec.polarity === "excluded") {
         quarantined.push({
           record: {
@@ -859,8 +881,8 @@ export function runGates(
       }
     }
 
-    // 2g) Tentative modality
-    if (TENTATIVE_PATTERN.test(quoteAndClause)) {
+    // 2g) Tentative modality & optional launch deferral
+    if (TENTATIVE_PATTERN.test(quoteAndClause) || (OPTIONAL_DEFERRAL_RX.test(quoteAndClause) && !EXPLICIT_DISALLOWED_RX.test(quoteAndClause) && !isDoubleNeg)) {
       workingRec.polarity = "tentative";
       workingRec.status = "unclear";
       deterministicBlocked = true;
@@ -957,11 +979,11 @@ export function runGates(
     ) {
       if (!workingRec.flags!.includes("RELATIVE_DATE")) workingRec.flags!.push("RELATIVE_DATE");
       if (workingRec.category === "timeline") {
-        const hasExactCalendarDate =
-          /\b(\d{1,2}[/-]\d{1,2}|\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2})\b/i.test(
+        const hasExactCalendarOrDuration =
+          /\b(\d{1,2}[/-]\d{1,2}|\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|within\s+\d+\s+(?:business\s+|working\s+)?(?:days?|weeks?)|\d+[-\s]+days?\s+(?:deadline|timeline|delivery|turnaround))\b/i.test(
             workingRec.source_quote!
           );
-        if (!hasExactCalendarDate) {
+        if (!hasExactCalendarOrDuration) {
           workingRec.status = "unclear";
           deterministicBlocked = true;
         }
@@ -1062,7 +1084,102 @@ export function runGates(
     }
   }
 
-  return { accepted, quarantined, contradictions };
+  const sourceCoverage = buildSourceCoverageAudit(originalText, accepted, quarantined);
+  return { accepted, quarantined, contradictions, sourceCoverage };
+}
+
+/**
+ * Deterministic Phase-1 Source Coverage Audit.
+ * Tracks every meaningful clause from `originalText` so requirements never silently disappear.
+ */
+export function buildSourceCoverageAudit(
+  originalText: string,
+  accepted: RequirementRecord[],
+  quarantined: QuarantinedRecord[]
+): SourceCoverageAudit {
+  const props = decomposePropositions(originalText);
+  const clauses: SourceCoverageClause[] = [];
+
+  for (let i = 0; i < props.length; i++) {
+    const p = props[i];
+    const overlappingAccepted = accepted.filter(
+      (r) =>
+        r.offsets &&
+        r.offsets[0] < p.end &&
+        r.offsets[1] > p.start &&
+        r.status !== "missing"
+    );
+    const overlappingQuarantined = quarantined.filter(
+      (q) =>
+        q.record.offsets &&
+        q.record.offsets[0] < p.end &&
+        q.record.offsets[1] > p.start
+    );
+
+    let status: SourceClauseCoverageStatus = "unprocessed";
+    let note = "No extracted requirement yet — review to capture or mark contextual.";
+
+    if (
+      overlappingQuarantined.length > 0 ||
+      overlappingAccepted.some(
+        (r) => r.flags?.includes("CONTRADICTION") || r.flags?.includes("SEMANTIC_MISMATCH") || r.stale_evidence
+      )
+    ) {
+      status = "needs_verification";
+      note = overlappingQuarantined[0]?.reason ?? "Flagged by Evidence Firewall for human verification.";
+    } else if (overlappingAccepted.some((r) => Boolean(r.superseded_by))) {
+      status = "superseded";
+      note = "Historical preference superseded by newer scope instruction.";
+    } else if (overlappingAccepted.some((r) => r.polarity === "excluded" && r.status === "confirmed")) {
+      status = "excluded";
+      note = "Confirmed explicit out-of-scope exclusion.";
+    } else if (overlappingAccepted.some((r) => r.polarity === "tentative")) {
+      status = "optional";
+      note = "Optional / deferred enhancement (kept outside confirmed MVP scope).";
+    } else if (overlappingAccepted.some((r) => r.status === "unclear")) {
+      status = "unresolved_decision";
+      note = "Tracked as an open decision / unclear requirement needing client confirmation.";
+    } else if (
+      overlappingAccepted.some(
+        (r) =>
+          r.status === "confirmed" &&
+          (r.flags?.includes("BUSINESS_RULE") ||
+            r.proposition_role === "conditional_business_rule" ||
+            r.proposition_role === "exception_gated")
+      )
+    ) {
+      status = "conditional";
+      note = "Confirmed conditional business rule with preserved threshold/condition.";
+    } else if (overlappingAccepted.some((r) => r.status === "confirmed")) {
+      status = "confirmed";
+      note = `Verified across ${overlappingAccepted.length} extracted requirement(s).`;
+    } else if (isPurelyContextualClause(p.text)) {
+      status = "contextual";
+      note = "Conversational / background context (no build requirement implied).";
+    }
+
+    const linkedIds = [
+      ...overlappingAccepted.map((r) => r.id),
+      ...overlappingQuarantined.map((q) => q.record.id),
+    ];
+
+    clauses.push({
+      clauseId: `clause_${i + 1}`,
+      text: p.text,
+      offsets: [p.start, p.end],
+      status,
+      linkedRecordIds: Array.from(new Set(linkedIds)),
+      note,
+    });
+  }
+
+  const unprocessedCount = clauses.filter((c) => c.status === "unprocessed").length;
+  return {
+    totalClauses: clauses.length,
+    coveredCount: clauses.length - unprocessedCount,
+    unprocessedCount,
+    clauses,
+  };
 }
 
 // ==================== Gate 3: Human Lock & Provenance Separation Helpers ====================

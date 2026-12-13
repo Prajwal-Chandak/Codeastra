@@ -86,14 +86,18 @@ export function PaperDocumentPane({
       let priority = 2;
       let marginNote = r.statement;
 
-      if (r.polarity === "excluded") {
+      if (r.superseded_by) {
+        kind = "unclear";
+        priority = 2;
+        marginNote = `superseded — ${r.statement}`;
+      } else if (r.polarity === "excluded") {
         kind = "excluded";
         priority = 4;
         marginNote = `not wanted — ${r.statement}`;
       } else if (r.polarity === "tentative") {
         kind = "tentative";
         priority = 3;
-        marginNote = `tentative — ${r.statement}`;
+        marginNote = `optional / tentative — ${r.statement}`;
       } else if (r.status === "confirmed" && r.verified && !r.user_edited) {
         kind = "confirmed";
         priority = 3;

@@ -11,8 +11,24 @@ export interface NegationScopeAnalysis {
   hasNegation: boolean;
   effectivePolarity: "required" | "excluded";
   isDoubleNegation: boolean;
+  isOptionalDeferral?: boolean;
   negationTokens: string[];
   prerequisitePhrase: string | null;
+}
+
+export const OPTIONAL_DEFERRAL_RX =
+  /\b(?:not\s+(?:strictly\s+)?(?:essential|necessary|mandatory|critical|urgent|a\s+(?:launch|v1|mvp)\s+priority)|not\s+(?:essential|needed|required)\s+(?:for|in)\s+(?:launch|v1|mvp|phase\s*1)|optional(?:ly)?|nice[- ]to[- ]have|if\s+budget\s+permits|if\s+time\s+allows|later\s+(?:phase|release|version)|phase\s*2|if\s+possible|maybe|might|perhaps|can\s+(?:wait|be\s+added\s+later))\b/i;
+
+export const EXPLICIT_DISALLOWED_RX =
+  /\b(?:do\s+not|don't|do\s+n't|must\s+not|mustn't|should\s+not|never|cannot|can't)\s+(?:want|allow|support|include|require|need|show|display|share|sell)|no\s+(?:ads?|advertisements?|mobile\s+apps?|native\s+apps?|social\s+media|third[- ]party)\b/i;
+
+export function isPurelyContextualClause(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return true;
+  if (/^(?:hi|hello|hey|dear\b|thanks|thank\s+you|regards|best\b|fyi|please\s+(?:find|note|see|let\s+us\s+know)|looking\s+forward)/i.test(clean)) {
+    return clean.split(/\s+/).length <= 10;
+  }
+  return clean.split(/\s+/).length < 3 && !/\d/.test(clean);
 }
 
 export interface ActorActionObject {
@@ -183,6 +199,7 @@ export function analyzeNegationScope(propositionText: string): NegationScopeAnal
       hasNegation: false,
       effectivePolarity: "required",
       isDoubleNegation: false,
+      isOptionalDeferral: OPTIONAL_DEFERRAL_RX.test(propositionText),
       negationTokens: [],
       prerequisitePhrase: null,
     };
@@ -225,6 +242,18 @@ export function analyzeNegationScope(propositionText: string): NegationScopeAnal
       hasNegation: true,
       effectivePolarity: "required",
       isDoubleNegation: true,
+      negationTokens: tokens,
+      prerequisitePhrase: null,
+    };
+  }
+
+  // Optional / non-essential deferral ("Multilingual support is not essential for launch")
+  if (OPTIONAL_DEFERRAL_RX.test(propositionText) && !EXPLICIT_DISALLOWED_RX.test(propositionText)) {
+    return {
+      hasNegation: false,
+      effectivePolarity: "required",
+      isDoubleNegation: false,
+      isOptionalDeferral: true,
       negationTokens: tokens,
       prerequisitePhrase: null,
     };
@@ -676,9 +705,45 @@ export function classifyConditionalNature(
     return "uncertain_conditional";
   }
 
+  // Single/initial-message scope revision cues: "initially/originally wanted X, but management now requires Y"
   if (CONCRETE_BUSINESS_RULE_RX.test(combined)) {
     return "confirmed_business_rule";
   }
 
   return "uncertain_conditional";
+}
+
+export interface InlineScopeRevision {
+  supersededText: string;
+  supersededOffsets: [number, number];
+  updatedText: string;
+  updatedOffsets: [number, number];
+}
+
+/**
+ * Detects explicit historical scope revisions inside a single message
+ * (e.g. "We initially wanted free events, but management now requires paid workshops.").
+ */
+export function detectInlineScopeRevisions(text: string): InlineScopeRevision[] {
+  const results: InlineScopeRevision[] = [];
+  const sentences = segmentSentences(text);
+  for (const s of sentences) {
+    const revMatch = s.text.match(
+      /^(.+?\b(?:initially|originally|earlier|previously|at\s+first)\b.+?)(?:,\s*|\s+)(?:but|however|though)\s+(.+\b(?:now|instead|updated\s+to|changed\s+to|switched\s+to|management\s+now\s+requires?)\b.+)$/i
+    );
+    if (!revMatch) continue;
+    const prevPart = revMatch[1].trim();
+    const nextPart = revMatch[2].trim();
+    const prevIdx = text.indexOf(prevPart, s.start);
+    const nextIdx = text.indexOf(nextPart, s.start + prevPart.length);
+    if (prevIdx >= 0 && nextIdx >= 0) {
+      results.push({
+        supersededText: prevPart,
+        supersededOffsets: [prevIdx, prevIdx + prevPart.length],
+        updatedText: nextPart,
+        updatedOffsets: [nextIdx, nextIdx + nextPart.length],
+      });
+    }
+  }
+  return results;
 }

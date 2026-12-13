@@ -96,6 +96,14 @@ function evaluateWithRemaining(
     )
     .join(" + ");
 
+  const coveredDecisionLabels = contributions.map((c) => c.decisionLabel).join(", ");
+  const whyMatters =
+    unlocksCount > 0
+      ? `Resolving ${coveredDecisionLabels} unlocks ${unlocksCount} downstream dependent decision(s) before implementation starts.`
+      : targetsCriticalUnresolved
+      ? `Resolves high-impact core scope decision (${coveredDecisionLabels}) needed to prevent rework.`
+      : `Clarifies ${coveredDecisionLabels} so remaining implementation details are explicitly agreed.`;
+
   return {
     id: q.id,
     prompt: q.prompt,
@@ -112,6 +120,10 @@ function evaluateWithRemaining(
     whyThisRank: `Marginal gain (${breakdownText}) / effort ${q.effort} = ${score.toFixed(2)} (raw=${rawScore.toFixed(2)})`,
     targetsCriticalUnresolved,
     unlocksCount,
+    whyMatters,
+    uncertaintyResolved: coveredDecisionLabels,
+    affectedRequirements: contributions.map((c) => c.decisionId),
+    blocksProgress: targetsCriticalUnresolved || unlocksCount > 0,
   };
 }
 

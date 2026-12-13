@@ -4494,9 +4494,9 @@ function buildPrompt(clientText) {
     "5. Set supports_claim to 'yes', 'partial', or 'no' honestly for each candidate.",
     "6. Split multi-proposition sentences (clauses joined by 'if', 'unless', 'except', 'provided that', 'but', 'however', 'whereas') into separate candidate records, each anchored ONLY to its local verbatim sub-clause substring.",
     "7. NEVER let negation in one clause ('Students should not need separate accounts') force a separate positive sub-clause ('if they can sign in using their existing college email' or 'but are mandatory for paid workshops') to become polarity='excluded'. Keep positive conditions as polarity='required'. Phrases of indecision ('have not been decided', 'not yet finalised', 'not selected', 'not yet determined', 'still open') are UNRESOLVED DECISIONS (status='unclear', polarity='required'), NEVER polarity='excluded'.",
-    "8. Distinguish CONFIRMED CONDITIONAL BUSINESS RULES from GENUINELY UNCERTAIN CONDITIONALS: Concrete thresholds/eligibility criteria/policies (e.g. '75% attendance required for a certificate', 'waive delivery charges if order exceeds \u20B9500', 'admins cannot delete unless authorised by owner', 'free events need no payment but paid workshops require payment') MUST have status='confirmed' and preserve their exact rule condition inside statement. Genuinely uncertain conditionals (budget/time/possibility contingencies like 'if budget permits', unconfirmed capability hedges like 'if biometric auth is available' or 'if they can sign in using college email', tentative 'maybe/might/later', or undecided alternatives) MUST have status='unclear'.",
-    "9. Double negations ('cannot proceed without X', 'do not skip Y', 'not optional') express mandatory positive requirements (polarity='required').",
-    "10. Optional proposed_decisions, candidate_questions, and hypothetical_branches MUST be tailored to the actual project domain, actors, confirmed rules, and unresolved ambiguities in <client_request>. NEVER ask already-answered questions or inject irrelevant brochure/SEO/WhatsApp/guest-checkout/order-history templates onto non-ecommerce portals.",
+    "8. Distinguish CONFIRMED CONDITIONAL BUSINESS RULES from GENUINELY UNCERTAIN CONDITIONALS & OPTIONAL DEFERRALS: Concrete thresholds/policies (e.g. '75% attendance required for certificate', 'waive delivery fee if order > \u20B9500', 'admins cannot delete unless authorised', 'free events exclude payment', max budgets like '\u20B925,000', numeric windows like '15 days') MUST have status='confirmed'. Tentative/non-essential deferrals ('not essential for launch', 'optional AI recommendations', 'phase 2', 'maybe') MUST have polarity='tentative' and status='unclear' (NEVER polarity='excluded'). Uncertain capability/budget hedges ('if budget permits', 'if they can sign in with college email', undecided options) MUST have status='unclear'.",
+    "9. Double negations ('cannot proceed without X', 'do not skip Y', 'not optional') express mandatory positive requirements (polarity='required'). Inline revisions ('initially wanted X, but now requires Y') keep Y as confirmed and mark X superseded/unclear.",
+    "10. Optional proposed_decisions, candidate_questions, and hypothetical_branches MUST adapt to the project domain, actors, roles, business rules, and unanswered ambiguities. Never ask already-answered deadlines/auth/payments or inject brochure/WhatsApp/SEO/guest-checkout templates onto unrelated platforms.",
     "",
     "<client_request>",
     clientText,
@@ -4630,17 +4630,20 @@ var GEMINI_RESPONSE_SCHEMA = {
   },
   required: ["records", "ambiguity_candidates"]
 };
-async function callGemini(prompt, apiKey, model, signal, fetchImpl) {
+function supportsZeroThinkingBudget(model) {
+  return /^gemini-(?:2\.5|3(?:\.\d+)?|flash)/i.test(model) && !/image|tts|audio|live|pro/i.test(model);
+}
+async function callGemini(prompt, apiKey, model, signal, fetchImpl, disableThinkingOverride = true) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const generationConfig = {
     temperature: 0,
-    maxOutputTokens: 4096,
+    maxOutputTokens: 2560,
     responseMimeType: "application/json",
     responseSchema: GEMINI_RESPONSE_SCHEMA
   };
-  if (/^gemini-2\.5-flash/.test(model)) {
+  if (disableThinkingOverride && supportsZeroThinkingBudget(model)) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
   }
   const res = await fetchImpl(endpoint, {
@@ -4652,12 +4655,12 @@ async function callGemini(prompt, apiKey, model, signal, fetchImpl) {
       generationConfig
     })
   });
-  if (!res.ok) return { ok: false };
+  if (!res.ok) return { ok: false, statusCode: res.status };
   const json = await res.json();
   const parts = json.candidates?.[0]?.content?.parts ?? [];
   const rawText = parts.find((p) => !p.thought && typeof p.text === "string")?.text ?? parts[0]?.text;
-  if (!rawText) return { ok: false };
-  return { ok: true, rawText };
+  if (!rawText) return { ok: false, statusCode: res.status };
+  return { ok: true, statusCode: res.status, rawText };
 }
 async function handleExtract(rawBody, env, options) {
   const clientIp = options?.clientIp ?? "default";
@@ -4683,16 +4686,51 @@ async function handleExtract(rawBody, env, options) {
     const onTotalAbort = () => primaryController.abort();
     totalController.signal.addEventListener("abort", onTotalAbort, { once: true });
     let primaryRaw;
+    let activeModel = model;
     try {
-      const res = await callGemini(
+      let res = await callGemini(
         buildPrompt(parsedInput.data.text),
         apiKey,
-        model,
+        activeModel,
         primaryController.signal,
-        fetchImpl
+        fetchImpl,
+        true
       );
+      if (!res.ok) {
+        const remainingBeforeRetry = TOTAL_BUDGET_MS - (Date.now() - startTime);
+        if (res.statusCode === 400 && supportsZeroThinkingBudget(activeModel) && remainingBeforeRetry > 2500) {
+          res = await callGemini(
+            buildPrompt(parsedInput.data.text),
+            apiKey,
+            activeModel,
+            primaryController.signal,
+            fetchImpl,
+            false
+          );
+        } else if ((res.statusCode === 502 || res.statusCode === 503 || res.statusCode === 504) && remainingBeforeRetry > 3500) {
+          if (activeModel !== "gemini-2.5-flash-lite") {
+            activeModel = "gemini-2.5-flash-lite";
+          }
+          res = await callGemini(
+            buildPrompt(parsedInput.data.text),
+            apiKey,
+            activeModel,
+            primaryController.signal,
+            fetchImpl,
+            true
+          );
+        }
+      }
       if (!res.ok || !res.rawText) {
-        return { status: 200, payload: { fallback: true, reason: "upstream_unavailable" } };
+        return {
+          status: 200,
+          payload: {
+            fallback: true,
+            reason: "upstream_unavailable",
+            modelUsed: activeModel,
+            durationMs: Date.now() - startTime
+          }
+        };
       }
       primaryRaw = res.rawText;
     } finally {
@@ -4703,35 +4741,83 @@ async function handleExtract(rawBody, env, options) {
       const candidateObj = JSON.parse(primaryRaw);
       const valid = LlmExtractionSchema.safeParse(candidateObj);
       if (valid.success) {
-        return { status: 200, payload: { fallback: false, data: valid.data } };
+        return {
+          status: 200,
+          payload: {
+            fallback: false,
+            modelUsed: activeModel,
+            durationMs: Date.now() - startTime,
+            data: valid.data
+          }
+        };
       }
     } catch {
     }
     const remainingMs = TOTAL_BUDGET_MS - (Date.now() - startTime);
     if (remainingMs < 800) {
-      return { status: 200, payload: { fallback: true, reason: "budget_exhausted" } };
+      return {
+        status: 200,
+        payload: {
+          fallback: true,
+          reason: "budget_exhausted",
+          modelUsed: activeModel,
+          durationMs: Date.now() - startTime
+        }
+      };
     }
     const repairRes = await callGemini(
       buildRepairPrompt(primaryRaw),
       apiKey,
-      model,
+      activeModel,
       totalController.signal,
-      fetchImpl
+      fetchImpl,
+      true
     );
     if (!repairRes.ok || !repairRes.rawText) {
-      return { status: 200, payload: { fallback: true, reason: "repair_failed" } };
+      return {
+        status: 200,
+        payload: {
+          fallback: true,
+          reason: "repair_failed",
+          modelUsed: activeModel,
+          durationMs: Date.now() - startTime
+        }
+      };
     }
     try {
       const repairedObj = JSON.parse(repairRes.rawText);
       const validRepaired = LlmExtractionSchema.safeParse(repairedObj);
       if (validRepaired.success) {
-        return { status: 200, payload: { fallback: false, data: validRepaired.data } };
+        return {
+          status: 200,
+          payload: {
+            fallback: false,
+            modelUsed: activeModel,
+            durationMs: Date.now() - startTime,
+            data: validRepaired.data
+          }
+        };
       }
     } catch {
     }
-    return { status: 200, payload: { fallback: true, reason: "schema_invalid" } };
+    return {
+      status: 200,
+      payload: {
+        fallback: true,
+        reason: "schema_invalid",
+        modelUsed: activeModel,
+        durationMs: Date.now() - startTime
+      }
+    };
   } catch {
-    return { status: 200, payload: { fallback: true, reason: "timeout_or_network" } };
+    return {
+      status: 200,
+      payload: {
+        fallback: true,
+        reason: "timeout_or_network",
+        durationMs: Date.now() - startTime
+      }
+    };
   } finally {
     clearTimeout(totalTimer);
   }

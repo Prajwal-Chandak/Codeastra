@@ -257,6 +257,12 @@ export function computeBlastRadius(input: {
 
   const directImpacts = items.filter((i) => i.impactLevel === "direct");
   const indirectImpacts = items.filter((i) => i.impactLevel === "indirect");
+  const potentialImpacts = indirectImpacts.filter(
+    (i) => i.hopDistance >= 2 && (i.actionRequired === "review_required" || i.actionRequired === "reconfirm_decision")
+  );
+  const impactedIds = new Set(items.map((i) => i.nodeId));
+  impactedIds.add(input.triggerNodeId);
+  const unaffectedCount = Math.max(0, input.graph.nodes.length - impactedIds.size);
   const affectedDeliverables = items.filter(
     (i) => i.nodeType === "deliverable" || i.nodeType === "feature" || i.nodeType === "integration"
   );
@@ -276,6 +282,8 @@ export function computeBlastRadius(input: {
     changeDescription: input.changeDescription,
     directImpacts,
     indirectImpacts,
+    potentialImpacts,
+    unaffectedCount,
     affectedDeliverables,
     invalidatedAcceptanceIds,
     decisionsToReconfirm,

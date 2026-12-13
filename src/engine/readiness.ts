@@ -73,8 +73,10 @@ function resolveAxisStatus(
   );
 
   if (axis === "timeline" || axis === "scope_pages" || axis === "design") {
-    if (hasUnclearNonTentative || hasTentativeUnclear) return { status: "unclear", partial: false };
+    // Tentative optional wishes never drag down an explicitly confirmed timeline, layout, or page baseline
+    if (hasUnclearNonTentative) return { status: "unclear", partial: false };
     if (hasValidConfirmed) return { status: "confirmed", partial: false };
+    if (hasTentativeUnclear) return { status: "unclear", partial: false };
     return { status: "missing", partial: false };
   }
 
@@ -159,6 +161,50 @@ export function computeReadiness(
     1
   )}% → ${score}% (Heuristic)`;
 
+  const positiveContributors = axes
+    .filter((a) => a.status === "confirmed" || a.status === "not_applicable")
+    .map((a) =>
+      a.partial
+        ? `${a.label} partially confirmed (+${a.weight.toFixed(2)})`
+        : `${a.label} confirmed (+${a.weight.toFixed(2)})`
+    );
+  const penalties = axes
+    .filter((a) => a.status !== "confirmed" && a.status !== "not_applicable")
+    .map((a) => ({
+      axis: a.label,
+      reason:
+        a.status === "missing"
+          ? `No verified ${a.label.toLowerCase()} decision found (0.00 / 1.00)`
+          : `${a.label} remains unclear or conditional (0.35 / 1.00)`,
+      severity: (a.status === "missing" ? "critical" : "moderate") as "critical" | "moderate" | "minor",
+    }));
+  if (unresolvedP0Count > 0) {
+    penalties.unshift({
+      axis: "P0 Critical Questions",
+      reason: `${unresolvedP0Count} top-priority decision(s) remain unresolved — blocks 'Ready to Build'`,
+      severity: "critical",
+    });
+  }
+  if (unresolvedConflictCount > 0) {
+    penalties.unshift({
+      axis: "Conflicts / Edits",
+      reason: `${unresolvedConflictCount} conflicting or edited item(s) await verification`,
+      severity: "critical",
+    });
+  }
+  const topImprovements = [
+    ...(unresolvedConflictCount > 0
+      ? ["Resolve flagged contradictions / edited quotes in Evidence Review."]
+      : []),
+    ...(unresolvedP0Count > 0
+      ? [`Ask and confirm the ${unresolvedP0Count} P0 question(s) in Clarifications.`]
+      : []),
+    ...axes
+      .filter((a) => a.status === "missing")
+      .slice(0, 2)
+      .map((a) => `Confirm missing ${a.label.toLowerCase()} with client.`),
+  ];
+
   return {
     score,
     label,
@@ -169,5 +215,8 @@ export function computeReadiness(
     unresolvedConflictCount,
     axes,
     calculationFormula,
+    positiveContributors,
+    penalties,
+    topImprovements,
   };
 }

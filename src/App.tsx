@@ -52,6 +52,7 @@ import { compileAcceptanceConditions } from "./engine/dod";
 import { extractFallback } from "./engine/fallback";
 import {
   addManualRecord,
+  buildSourceCoverageAudit,
   confirmRecord,
   editRecord,
   ensureUniqueRecordIds,
@@ -89,6 +90,7 @@ import type {
   LlmExtractionResult,
   MutationCaseResult,
   NegotiationPackage,
+  ProcessingStateKind,
   ProjectGraphEdge,
   ProposedPatch,
   QuarantinedRecord,
@@ -191,6 +193,8 @@ export default function App() {
 
   // Canonical Sources & Live Engine State
   const [engineMode, setEngineMode] = useState<"hybrid" | "offline_fallback">("offline_fallback");
+  const [processingState, setProcessingState] = useState<ProcessingStateKind>("idle");
+  const [extractTelemetry, setExtractTelemetry] = useState<{ modelUsed?: string; durationMs?: number }>({});
   const [sources, setSources] = useState<SourceMessage[]>([
     {
       id: "src_orig",
@@ -475,6 +479,11 @@ export default function App() {
         userEdges,
       }),
     [originalSourceText, displayRecords, graph, ranker.active, ranker.suppressed, displayAcceptance, userEdges]
+  );
+
+  const sourceCoverageAudit = useMemo(
+    () => buildSourceCoverageAudit(originalSourceText, displayRecords, quarantined),
+    [originalSourceText, displayRecords, quarantined]
   );
 
   const auctionSummary = useMemo(
@@ -780,6 +789,7 @@ export default function App() {
       }
 
       const fb = extractFallback(raw);
+      setExtractTelemetry({});
       applyPipelineCandidates(
         raw,
         fb.records,
@@ -787,6 +797,12 @@ export default function App() {
         simulateHallucination,
         null,
         fb.ambiguity_candidates
+      );
+      const fbGate = runGates(fb.records, raw, "src_orig");
+      setProcessingState(
+        fbGate.quarantined.length > 0 || (fbGate.sourceCoverage?.unprocessedCount ?? 0) > 0
+          ? "needs_review"
+          : "offline_completed"
       );
     },
     [inputText, applyPipelineCandidates, simulateHallucination]
@@ -804,6 +820,8 @@ export default function App() {
       const reqSeq = ++analysisSeqRef.current;
       setErrorBanner(null);
       setIsAnalyzing(true);
+      setProcessingState("ai_in_progress");
+      setExtractTelemetry({});
       setAnalysisStage("received");
       setProgressLabel("Request received — running local Vagueness Radar...");
 
@@ -829,15 +847,19 @@ export default function App() {
         const json = (await res.json()) as {
           fallback: boolean;
           reason?: string;
+          modelUsed?: string;
+          durationMs?: number;
           data?: LlmExtractionResult;
         };
 
         if (reqSeq !== analysisSeqRef.current) return;
+        setExtractTelemetry({ modelUsed: json.modelUsed, durationMs: json.durationMs });
 
         if (json.fallback || !json.data) {
           setAnalysisStage("verifying");
           setProgressLabel("Switching to offline deterministic compiler...");
           runLocalOnly(raw);
+          setProcessingState(json.reason === "timeout" ? "timed_out" : "ai_unavailable");
           if (json.reason && json.reason !== "no_api_key") {
             setErrorBanner(
               `Online extraction unavailable (${json.reason}). Completed safely with the Offline engine.`
@@ -849,6 +871,7 @@ export default function App() {
         const valid = LlmExtractionSchema.safeParse(json.data);
         if (!valid.success) {
           runLocalOnly(raw);
+          setProcessingState("needs_review");
           setErrorBanner("Unexpected model output; completed safely with the Offline engine.");
           return;
         }
@@ -881,10 +904,15 @@ export default function App() {
           valid.data,
           restoredAmbiguities
         );
+        const aiGateCheck = runGates(restoredCandidates, raw, "src_orig");
+        setProcessingState(
+          aiGateCheck.quarantined.length > 0 ? "needs_review" : "ai_completed"
+        );
       } catch (err) {
         if (reqSeq !== analysisSeqRef.current) return;
         const aborted = err instanceof DOMException && err.name === "AbortError";
         runLocalOnly(raw);
+        setProcessingState(aborted ? "timed_out" : "ai_unavailable");
         setErrorBanner(
           aborted
             ? "Request timed out or cancelled (12s budget). Completed safely with the Offline engine."
@@ -1002,6 +1030,40 @@ export default function App() {
     } else {
       showToast("Requirement confirmed with verified client quote");
     }
+  };
+
+  const handleBulkConfirmVerified = () => {
+    if (isReadOnlySnapshot) return;
+    let promoted = 0;
+    const nextRecords = records.map((r) => {
+      const eligible =
+        r.status === "unclear" &&
+        r.provenance !== "builder_proposed" &&
+        r.evidence_valid !== false &&
+        r.stale_evidence !== true &&
+        !r.user_edited &&
+        r.semantic_support !== "mismatch" &&
+        !r.flags?.includes("AMBIGUOUS_QUOTE") &&
+        Boolean(r.source_quote && r.offsets);
+      if (!eligible) return r;
+      promoted++;
+      return confirmRecord(r);
+    });
+    if (promoted === 0) {
+      showToast("No unconfirmed records pass strict client-quote evidence gates");
+      return;
+    }
+    setRecords(nextRecords);
+    const nextDod = compileAcceptanceConditions(nextRecords, acceptanceConditions);
+    recordSnapshot(
+      "requirement_confirmed",
+      `Confirmed ${promoted} quote-verified item(s)`,
+      nextRecords,
+      resolutions,
+      nextDod,
+      originalSourceText
+    );
+    showToast(`Confirmed ${promoted} quote-verified requirement(s)`);
   };
 
   const handleHoldRecord = (id: string) => {
@@ -1732,11 +1794,46 @@ export default function App() {
                 <span
                   className="text-[11px] font-mono-code px-2 py-0.5 rounded border shrink-0"
                   style={{
-                    borderColor: engineMode === "hybrid" ? "var(--teal)" : "var(--rule)",
-                    color: engineMode === "hybrid" ? "var(--teal)" : "var(--ink-muted)",
+                    borderColor:
+                      processingState === "timed_out" || processingState === "ai_unavailable"
+                        ? "var(--amber)"
+                        : processingState === "needs_review"
+                        ? "var(--vermilion)"
+                        : engineMode === "hybrid"
+                        ? "var(--teal)"
+                        : "var(--rule)",
+                    color:
+                      processingState === "timed_out" || processingState === "ai_unavailable"
+                        ? "var(--amber)"
+                        : processingState === "needs_review"
+                        ? "var(--vermilion)"
+                        : engineMode === "hybrid"
+                        ? "var(--teal)"
+                        : "var(--ink-muted)",
                   }}
+                  title={
+                    extractTelemetry.modelUsed
+                      ? `${extractTelemetry.modelUsed}${
+                          extractTelemetry.durationMs ? ` (${extractTelemetry.durationMs}ms)` : ""
+                        }`
+                      : undefined
+                  }
                 >
-                  {engineMode === "hybrid" ? "Gemini + Gate" : "Offline engine"}
+                  {processingState === "ai_in_progress"
+                    ? "AI analysis in progress"
+                    : processingState === "ai_completed"
+                    ? "AI analysis completed"
+                    : processingState === "timed_out"
+                    ? "Request timed out -> Offline"
+                    : processingState === "ai_unavailable"
+                    ? "AI unavailable -> Offline"
+                    : processingState === "needs_review"
+                    ? engineMode === "hybrid"
+                      ? "Gemini + Review needed"
+                      : "Offline · Review needed"
+                    : engineMode === "hybrid"
+                    ? "Gemini + Gate"
+                    : "Offline analysis completed"}
                 </span>
 
                 <button
@@ -2214,10 +2311,15 @@ export default function App() {
                       onAnalyzeFollowUp={handleAnalyzeFollowUp}
                       ambiguities={ambiguities}
                       assumptions={silentAssumptions}
+                      sourceCoverage={sourceCoverageAudit}
                       readOnly={isReadOnlySnapshot}
                       selectedRecordId={selectedRecordId}
                       onSelectRecord={handleSelectRecordFromList}
                       onConfirmRecord={handleConfirmRecord}
+                      onBulkConfirmVerified={handleBulkConfirmVerified}
+                      onCaptureUnprocessedClause={(clauseText) =>
+                        handleAddManualRequirement("features", clauseText)
+                      }
                       onHoldRecord={handleHoldRecord}
                       onEditRecord={handleEditRecord}
                       onDismissAssumption={handleDismissAssumption}

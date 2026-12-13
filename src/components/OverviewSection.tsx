@@ -207,6 +207,59 @@ export function OverviewSection({
             );
           })}
         </div>
+
+        {/* Transparent Positive Contributors, Penalties & Next Actions (Phase 6) */}
+        {(readiness.positiveContributors?.length || readiness.penalties?.length) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t text-xs" style={{ borderColor: "var(--rule)" }}>
+            <div className="space-y-1.5">
+              <div className="font-semibold" style={{ color: "var(--teal)" }}>
+                What contributes positively ({readiness.positiveContributors?.length ?? 0})
+              </div>
+              {readiness.positiveContributors && readiness.positiveContributors.length > 0 ? (
+                <ul className="space-y-1">
+                  {readiness.positiveContributors.map((pos) => (
+                    <li key={pos} className="leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+                      &bull; {pos}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p style={{ color: "var(--ink-muted)" }}>No full axes confirmed yet.</p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="font-semibold" style={{ color: "var(--amber)" }}>
+                What reduces readiness &amp; top actions
+              </div>
+              {readiness.penalties && readiness.penalties.length > 0 ? (
+                <ul className="space-y-1">
+                  {readiness.penalties.slice(0, 4).map((pen, idx) => (
+                    <li key={`${pen.axis}_${idx}`} className="flex items-start gap-1.5 leading-relaxed">
+                      <span
+                        className="shrink-0 text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border mt-0.5"
+                        style={{
+                          borderColor: pen.severity === "critical" ? "var(--vermilion)" : "var(--amber)",
+                          color: pen.severity === "critical" ? "var(--vermilion)" : "var(--amber)",
+                        }}
+                      >
+                        {pen.severity}
+                      </span>
+                      <span style={{ color: "var(--ink-secondary)" }}>{pen.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p style={{ color: "var(--teal)" }}>No readiness penalties remaining.</p>
+              )}
+              {readiness.topImprovements && readiness.topImprovements.length > 0 && (
+                <div className="pt-1 text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                  Highest impact next step: {readiness.topImprovements[0]}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Recommended Next Action Banner */}

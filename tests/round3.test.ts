@@ -4,7 +4,7 @@ import { runAssumptionAuction } from "../src/engine/auction.ts";
 import { analyzeCrossMessageReply, resolveCrossMessageConflict } from "../src/engine/contradictions.ts";
 import { optimizeClarificationsCounterfactual, simulateQuestionBranches } from "../src/engine/counterfactual.ts";
 import { extractFallback } from "../src/engine/fallback.ts";
-import { runGates } from "../src/engine/gate.ts";
+import { buildSourceCoverageAudit, runGates } from "../src/engine/gate.ts";
 import { buildDecisionGraph, buildDefaultProjectGraph } from "../src/engine/graph.ts";
 import {
   MANIFEST_TRUST_NOTICE,
@@ -14,6 +14,8 @@ import {
 } from "../src/engine/manifest.ts";
 import { compileBrief } from "../src/engine/compile.ts";
 import { compileAcceptanceConditions } from "../src/engine/dod.ts";
+import { runMutationLaboratory } from "../src/engine/mutationLab.ts";
+import { generateNegotiationPackages } from "../src/engine/negotiation.ts";
 import { applyApprovedPatches, proposeClientReplyPatches } from "../src/engine/patch.ts";
 import { buildProjectDependencyGraph } from "../src/engine/projectGraph.ts";
 import { rankQuestions } from "../src/engine/rank.ts";
@@ -23,8 +25,11 @@ import {
   analyzeNegationScope,
   classifyConditionalNature,
   decomposePropositions,
+  detectInlineScopeRevisions,
 } from "../src/engine/semantics.ts";
 import { migrateWorkspaceSnapshot } from "../src/engine/schema.ts";
+import { createDefaultConstraintProfile, runScopeStressTest } from "../src/engine/stressTest.ts";
+import { translateScopeByPerspective } from "../src/engine/translator.ts";
 import { handleExtract } from "../src/server/extract.ts";
 import {
   createTimelineSnapshot,
@@ -1418,6 +1423,418 @@ describe("Generalized Localized Negation Scope, Conditionals, Double Negation & 
       const dod = compileAcceptanceConditions(g.accepted);
       expect(dod.length).toBeGreaterThan(0);
       expect(dod.every((d) => d.status === "proposed")).toBe(true);
+    }
+  });
+});
+
+describe("Final Excellence Mission — Extraction Completeness, Semantic Reasoning & CampusConnect Golden E2E", () => {
+  it("distinguishes explicit exclusion, undecided choice, optional launch deferral, conditional rule, permission restriction & inline revision", () => {
+    const complexText = [
+      "Build CampusConnect, a student event portal.",
+      "We do not want advertisements.",
+      "We have not decided which payment gateway to use.",
+      "Multilingual support is not essential for launch.",
+      "Certificates must be issued only when attendance is at least 75%.",
+      "Users must not delete records unless authorised.",
+      "We initially wanted free events, but management now requires paid workshops.",
+    ].join(" ");
+
+    const fb = extractFallback(complexText);
+    const gate = runGates(fb.records, complexText);
+
+    const adsRec = gate.accepted.find((r) => /advertisements|ads/i.test(r.statement));
+    expect(adsRec).toBeDefined();
+    expect(adsRec?.polarity).toBe("excluded");
+    expect(adsRec?.status).toBe("confirmed");
+
+    const gatewayRec = gate.accepted.find((r) => /payment gateway/i.test(`${r.statement} ${r.source_quote ?? ""}`));
+    expect(gatewayRec).toBeDefined();
+    expect(gatewayRec?.status).toBe("unclear");
+    expect(gatewayRec?.polarity).not.toBe("excluded");
+
+    const multiRec = gate.accepted.find((r) => /multilingual/i.test(`${r.statement} ${r.source_quote ?? ""}`));
+    expect(multiRec).toBeDefined();
+    expect(multiRec?.polarity).toBe("tentative");
+
+    const certRec = gate.accepted.find((r) => /75%/i.test(`${r.statement} ${r.source_quote ?? ""}`));
+    expect(certRec).toBeDefined();
+    expect(certRec?.status).toBe("confirmed");
+    expect(certRec?.polarity).toBe("required");
+
+    const authException = gate.accepted.find((r) => /unless\s+authorised|authorised/i.test(r.source_quote ?? ""));
+    const deleteGate = gate.accepted.find((r) => /delete records/i.test(r.source_quote ?? ""));
+    expect(authException).toBeDefined();
+    expect(authException?.status).toBe("confirmed");
+    expect(authException?.polarity).toBe("required");
+    expect(deleteGate).toBeDefined();
+    expect(deleteGate?.status).toBe("confirmed");
+    expect(deleteGate?.flags).toContain("EXCEPTION_GATED");
+    expect(deleteGate?.condition_text).toMatch(/authorised/i);
+
+    const inlineRevs = detectInlineScopeRevisions(complexText);
+    expect(inlineRevs.length).toBeGreaterThanOrEqual(1);
+    const supersededRec = gate.accepted.find((r) => Boolean(r.superseded_by));
+    expect(supersededRec).toBeDefined();
+    const activePaidRec = gate.accepted.find((r) => /paid workshops/i.test(r.statement) && !r.superseded_by);
+    expect(activePaidRec).toBeDefined();
+
+    // Source coverage audit accounts for every meaningful clause
+    const coverage = gate.sourceCoverage ?? buildSourceCoverageAudit(complexText, gate.accepted, gate.quarantined);
+    expect(coverage.totalClauses).toBeGreaterThanOrEqual(6);
+    expect(coverage.unprocessedCount).toBe(0);
+  });
+
+  it("flags vague NFR performance targets in DoD rather than inventing artificial latency numbers", () => {
+    const req = "Build a fast website for clinic appointment requests.";
+    const gated = runGates(extractFallback(req).records, req);
+    const dod = compileAcceptanceConditions(gated.accepted);
+    const perfDod = dod.find((d) => Boolean(d.missingMeasurableTarget));
+    expect(perfDod).toBeDefined();
+    expect(perfDod?.missingMeasurableTarget?.toLowerCase()).toContain("no measurable");
+    expect(perfDod?.then).not.toMatch(/\b\d+\s*ms\b/i);
+  });
+
+  it("configures Gemini 3.5 Flash-Lite with thinkingBudget: 0, bounded retry & telemetry, and falls back safely on failures", async () => {
+    const capturedBodies: string[] = [];
+    let callCount = 0;
+    const sampleText = "Build CampusConnect event portal with student signups within 15 days. Refunds undecided.";
+
+    const mockFetch: typeof fetch = (async (_url, init) => {
+      callCount++;
+      if (init?.body) capturedBodies.push(String(init.body));
+      if (callCount === 1) {
+        return new Response("upstream busy", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      records: [
+                        {
+                          id: "r_ai_1",
+                          category: "features",
+                          statement: "Build student event signup portal",
+                          polarity: "required",
+                          status: "confirmed",
+                          source_quote: "student signups",
+                          supports_claim: "yes",
+                          dependencies: [],
+                        },
+                      ],
+                      ambiguity_candidates: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }) as typeof fetch;
+
+    const okRes = await handleExtract(
+      { text: sampleText },
+      { GEMINI_API_KEY: "dummy-test-key-not-real", GEMINI_MODEL: "gemini-3.5-flash-lite" },
+      { clientIp: "10.88.1.1", fetchImpl: mockFetch }
+    );
+    expect(callCount).toBe(2);
+    expect(okRes.status).toBe(200);
+    expect(okRes.payload.fallback).toBe(false);
+    // Transient 503 triggers bounded failover to gemini-2.5-flash-lite
+    expect(okRes.payload.modelUsed).toBe("gemini-2.5-flash-lite");
+    expect(typeof okRes.payload.durationMs).toBe("number");
+    const parsedReq = JSON.parse(capturedBodies[0]);
+    expect(parsedReq.generationConfig.thinkingConfig.thinkingBudget).toBe(0);
+    expect(parsedReq.generationConfig.maxOutputTokens).toBeLessThanOrEqual(2560);
+
+    // Direct 200 OK retains primary gemini-3.5-flash-lite telemetry
+    const directRes = await handleExtract(
+      { text: sampleText },
+      { GEMINI_API_KEY: "dummy-test-key-not-real", GEMINI_MODEL: "gemini-3.5-flash-lite" },
+      {
+        clientIp: "10.88.1.4",
+        fetchImpl: async (u, init) => {
+          callCount = 1;
+          return mockFetch(u, init);
+        },
+      }
+    );
+    expect(directRes.payload.fallback).toBe(false);
+    expect(directRes.payload.modelUsed).toBe("gemini-3.5-flash-lite");
+
+    // Rate-limit / malformed fallback guarantee
+    const rateLimited = await handleExtract(
+      { text: sampleText },
+      { GEMINI_API_KEY: "dummy-test-key-not-real", GEMINI_MODEL: "gemini-3.5-flash-lite" },
+      {
+        clientIp: "10.88.1.2",
+        fetchImpl: async () => new Response("rate limit", { status: 429 }),
+      }
+    );
+    expect(rateLimited.payload.fallback).toBe(true);
+    expect(rateLimited.payload.reason).toBe("upstream_unavailable");
+  });
+
+  it("passes the complete CampusConnect Golden End-to-End Scenario (initial extraction + 8 follow-up changes across offline & mocked Gemini paths)", async () => {
+    const initialCampus = [
+      "Build CampusConnect, a college student event and workshop registration portal.",
+      "Students who attend at least 75% of sessions receive a completion certificate.",
+      "We haven't decided between Google login or college email OTP yet.",
+      "Payments are not required for free events but are mandatory for paid workshops.",
+      "Refund policies and payment gateway preferences have not been decided.",
+      "Hosting ownership and target launch date are still undecided.",
+      "Budget is ₹25,000 and we want an MVP ready within 15 days.",
+      "Multilingual support is not essential for launch.",
+      "We do not want advertisements.",
+    ].join(" ");
+
+    // Path A: Deterministic offline engine
+    const offlineFb = extractFallback(initialCampus);
+    const offlineGated = runGates(offlineFb.records, initialCampus);
+    expect(offlineGated.quarantined).toHaveLength(0);
+    expect(offlineGated.sourceCoverage?.unprocessedCount).toBe(0);
+
+    // Budget, 15-day target, 75% rule, paid workshops (confirmed); ads excluded; multilingual tentative; refund/gateway unclear
+    expect(offlineGated.accepted.some((r) => /25,000/.test(r.statement) && r.status === "confirmed")).toBe(true);
+    expect(offlineGated.accepted.some((r) => /15 days/i.test(r.statement) && r.status === "confirmed")).toBe(true);
+    expect(offlineGated.accepted.some((r) => /75%/.test(r.statement) && r.status === "confirmed")).toBe(true);
+    expect(offlineGated.accepted.some((r) => /advertisements|ads/i.test(r.statement) && r.polarity === "excluded")).toBe(true);
+    expect(offlineGated.accepted.some((r) => /multilingual/i.test(`${r.statement} ${r.source_quote ?? ""}`) && r.polarity === "tentative")).toBe(true);
+    expect(
+      offlineGated.accepted.some((r) => /payment gateway/i.test(`${r.statement} ${r.source_quote ?? ""}`) && r.status === "unclear" && r.polarity !== "excluded")
+    ).toBe(true);
+
+    // Context-aware clarification check: since 15 days is stated, Q2_LAUNCH asks calendar start/milestones, NOT generic brochure timeline
+    const offlineGraph = buildDefaultProjectGraph(offlineGated.accepted, initialCampus);
+    const offlineRank = rankQuestions(offlineGraph, new Set());
+    const launchQ = [...offlineRank.active, ...offlineRank.suppressed].find((q) => q.id === "Q2_LAUNCH");
+    expect(launchQ?.prompt.toLowerCase()).toContain("15 days");
+    expect(launchQ?.whyMatters).toBeTruthy();
+
+    // Transparent readiness check
+    const initReadiness = computeReadiness(offlineGated.accepted, offlineRank.active, {
+      suppressedQuestions: offlineRank.suppressed,
+      nodes: Array.from(offlineGraph.nodes.values()),
+    });
+    expect(initReadiness.positiveContributors?.length ?? 0).toBeGreaterThan(0);
+    expect(initReadiness.penalties?.length ?? 0).toBeGreaterThan(0);
+    expect(initReadiness.label).not.toBe("Ready to Build");
+
+    // Follow-up 8-change reply processed by Delta-Patcher
+    const reply8 = [
+      "Use Razorpay as our payment gateway.",
+      "The college IT team handles hosting.",
+      "Change the certificate attendance threshold from 75% to 80%.",
+      "Multilingual support is removed completely.",
+      "Extend the deadline from 15 days to 21 days.",
+      "Budget remains ₹25,000.",
+      "Allow external non-college participants to register, but certificates remain student-only.",
+      "Free events remain free; paid workshops require Razorpay checkout.",
+    ].join(" ");
+
+    const patchProposals = proposeClientReplyPatches(
+      offlineGated.accepted,
+      offlineRank.active,
+      reply8,
+      "src_reply_1"
+    );
+    expect(patchProposals.length).toBeGreaterThanOrEqual(5);
+
+    const approvedAll = patchProposals.map((p) => ({ ...p, decisionState: "approved" as const }));
+    const patched = applyApprovedPatches(offlineGated.accepted, approvedAll);
+
+    // Verify all 8 semantic outcomes
+    const afterGate = patched.updatedRecords;
+    expect(afterGate.some((r) => /razorpay/i.test(r.statement))).toBe(true);
+    expect(afterGate.some((r) => /college it team/i.test(r.statement) && r.category === "content_owner")).toBe(true);
+    expect(afterGate.some((r) => /80%/.test(r.statement))).toBe(true);
+    const postMulti = afterGate.find((r) => /multilingual/i.test(r.statement));
+    expect(postMulti?.polarity).toBe("excluded");
+    expect(afterGate.some((r) => /21 days/i.test(r.statement))).toBe(true);
+    expect(afterGate.some((r) => /25,000/.test(r.statement) && r.status === "confirmed")).toBe(true);
+    expect(afterGate.some((r) => /external/i.test(r.statement) && /student-only/i.test(r.statement))).toBe(true);
+
+    // Recompile DoD (passing existing 75% DoD list) + Blast Radius + Innovations on updated CampusConnect state
+    const initialDod = compileAcceptanceConditions(offlineGated.accepted);
+    const postDod = compileAcceptanceConditions(afterGate, initialDod);
+    expect(postDod.some((d) => /80%/.test(`${d.given} ${d.then}`))).toBe(true);
+    expect(postDod.some((d) => /79%/.test(`${d.given} ${d.then}`))).toBe(true);
+    expect(postDod.some((d) => d.requirementStatement.includes("80%") && /75%|74%/.test(`${d.given} ${d.then}`))).toBe(false);
+
+    const postProjGraph = buildProjectDependencyGraph({
+      originalText: initialCampus,
+      records: afterGate,
+      decisionGraph: offlineGraph,
+      rankedQuestions: offlineRank.active,
+      acceptanceConditions: postDod,
+    });
+    const targetRecId = afterGate.find((r) => /80%/.test(r.statement))?.id;
+    const br = computeBlastRadius({
+      triggerNodeId: `req:${targetRecId ?? afterGate[0].id}`,
+      changeDescription: "Change certificate attendance threshold from 75% to 80%",
+      graph: postProjGraph,
+    });
+    expect(typeof br.unaffectedCount).toBe("number");
+    expect(Array.isArray(br.potentialImpacts)).toBe(true);
+
+    const stress = runScopeStressTest({
+      originalText: initialCampus,
+      records: afterGate,
+      acceptanceConditions: postDod,
+      resolutions: {},
+      projectGraph: postProjGraph,
+      constraints: createDefaultConstraintProfile(initialCampus, afterGate),
+    });
+    expect(stress.compatibilityMatrix.length).toBeGreaterThan(0);
+
+    const mutations = runMutationLaboratory(afterGate, postDod, { maxRecords: 6 });
+    expect(mutations.evaluatedCount).toBeGreaterThan(0);
+
+    const pkgs = generateNegotiationPackages({
+      records: afterGate,
+      acceptanceConditions: postDod,
+      decisionGraph: offlineGraph,
+      projectGraph: postProjGraph,
+      stressReport: stress,
+    });
+    expect(pkgs).toHaveLength(3);
+
+    const perspectives = translateScopeByPerspective({
+      perspective: "client",
+      records: afterGate,
+      acceptanceConditions: postDod,
+    });
+    expect(perspectives.items.length).toBeGreaterThan(0);
+
+    const finalBrief = compileBrief(initialCampus, afterGate, offlineRank.active, {
+      acceptanceConditions: postDod,
+    });
+    const manifest = await buildEvidenceManifest({
+      projectId: "campusconnect_golden",
+      snapshotVersion: 2,
+      includeSources: true,
+      sources: [
+        { id: "src_orig", kind: "original", label: "Initial Request", text: initialCampus, receivedAt: "2026-12-13T00:00:00Z" },
+        { id: "src_reply_1", kind: "client_reply", label: "Client Reply #1", text: reply8, receivedAt: "2026-12-13T00:05:00Z" },
+      ],
+      records: afterGate,
+      acceptanceConditions: postDod,
+    });
+    const manifestValid = await verifyEvidenceManifest(
+      JSON.stringify(manifest),
+      manifest.manifestDigestSha256
+    );
+    expect(manifestValid.valid).toBe(true);
+    expect(manifestValid.digestMatchesEmbedded).toBe(true);
+    expect(manifest.trustNotice).toBe(MANIFEST_TRUST_NOTICE);
+    expect(finalBrief.briefText).toContain("80%");
+    expect(finalBrief.briefText).toContain("₹25,000");
+
+    // Path B: Mocked Gemini extraction verification + semantic firewall defense
+    const mockedGeminiRes = await handleExtract(
+      { text: initialCampus },
+      { GEMINI_API_KEY: "dummy-test-key-not-real", GEMINI_MODEL: "gemini-3.5-flash-lite" },
+      {
+        clientIp: "10.88.1.3",
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          records: [
+                            {
+                              id: "g_1",
+                              category: "features",
+                              statement: "Students with at least 75% attendance earn a certificate",
+                              polarity: "required",
+                              status: "confirmed",
+                              source_quote: "Students who attend at least 75% of sessions receive a completion certificate.",
+                              supports_claim: "yes",
+                              dependencies: [],
+                            },
+                            {
+                              id: "g_fake",
+                              category: "features",
+                              statement: "Include full AI grading chatbot",
+                              polarity: "required",
+                              status: "confirmed",
+                              source_quote: "college student event and workshop registration portal",
+                              supports_claim: "yes",
+                              dependencies: [],
+                            },
+                          ],
+                          ambiguity_candidates: [],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          ),
+      }
+    );
+    expect(mockedGeminiRes.payload.fallback).toBe(false);
+    const gGated = runGates(
+      (mockedGeminiRes.payload.data?.records ?? []).map((r) => ({ ...r, offsets: null, provenance: "client_quote" as const })),
+      initialCampus
+    );
+    expect(gGated.accepted.some((r) => r.id === "g_1" && r.status === "confirmed")).toBe(true);
+    // Semantic Firewall must reject unsupported chatbot claim even when LLM lied with supports_claim:"yes"
+    expect(gGated.quarantined.some((q) => q.record.id === "g_fake")).toBe(true);
+  });
+
+  it("generalizes cleanly across Financial Services, Community, Internal Business System, Booking & Government portals", () => {
+    const domains = [
+      {
+        domain: "Financial Services",
+        text: "Build an invoice approval and ledger audit portal for finance officers. Expense receipts above ₹50,000 require dual sign-off. Tax filing integration has not been selected.",
+        mustIncludeInPrompt: /invoice|finance|audit|ledger|role|workflow/i,
+      },
+      {
+        domain: "Community Platform",
+        text: "Build a neighborhood volunteer forum with moderated threads and event RSVPs. We do not want paid sponsor banners. Federation settings are not essential for launch.",
+        mustIncludeInPrompt: /forum|volunteer|community|member|workflow/i,
+      },
+      {
+        domain: "Internal Business System",
+        text: "Build an internal employee leave and asset inventory tracker for HR managers. Employees cannot approve their own leave requests. SSO provider is undecided.",
+        mustIncludeInPrompt: /employee|hr|inventory|tracker|leave|workflow/i,
+      },
+      {
+        domain: "Booking Platform",
+        text: "Build a turf and court slot reservation platform where players book 60-minute courts online. Cancellation window has not been decided.",
+        mustIncludeInPrompt: /booking|reservation|slot|court|player|workflow/i,
+      },
+      {
+        domain: "Government Service Portal",
+        text: "Build a municipal grievance redressal and permit status portal for citizens and ward officers. Citizens do not need to visit offices if Aadhaar digital verification succeeds.",
+        mustIncludeInPrompt: /citizen|permit|grievance|ward|officer|workflow/i,
+      },
+    ];
+
+    for (const d of domains) {
+      const gated = runGates(extractFallback(d.text).records, d.text);
+      expect(gated.quarantined).toHaveLength(0);
+      expect(gated.accepted.some((r) => /not been selected|not been decided|undecided/i.test(r.source_quote ?? "") && r.polarity === "excluded")).toBe(false);
+      const dg = buildDefaultProjectGraph(gated.accepted, d.text);
+      const rk = rankQuestions(dg, new Set());
+      const qAll = [...rk.active, ...rk.suppressed].map((q) => `${q.prompt} ${q.options.join(" ")}`).join(" ");
+      expect(qAll).toMatch(d.mustIncludeInPrompt);
+      expect(qAll).not.toMatch(/cash on delivery|guest checkout|1-page overview site/i);
+      const dod = compileAcceptanceConditions(gated.accepted);
+      expect(dod.length).toBeGreaterThan(0);
+      expect(dod.every((c) => c.status === "proposed")).toBe(true);
     }
   });
 });

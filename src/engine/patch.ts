@@ -142,10 +142,10 @@ export function proposeClientReplyPatches(
     );
   }
 
-  // 3. Content / hosting ownership in reply
+  // 3. Content / hosting ownership in reply (including "IT department handles hosting and maintenance")
   const ownerMatch = findExactMatch(
     reply,
-    /\b(?:we(?:'ll| will)?\s+(?:send|provide|write|supply)\s+[^.!?\n,;]+|client\s+(?:provides|sends)\s+[^.!?\n,;]+|you\s+(?:handle|manage)\s+(?:hosting|deployment))\b/i
+    /\b(?:we(?:'ll| will)?\s+(?:send|provide|write|supply)\s+[^.!?\n,;]+|client\s+(?:provides|sends)\s+[^.!?\n,;]+|you\s+(?:handle|manage)\s+(?:hosting|deployment)|[a-z0-9\s]+(?:department|team|college|org(?:anisation|anization)?|client)\s+(?:handles?|manages?|owns?)\s+(?:hosting|maintenance|deployment)(?:[^.!?\n,;]*))\b/i
   );
   if (ownerMatch) {
     pushProposal(
@@ -228,6 +228,139 @@ export function proposeClientReplyPatches(
     );
   }
 
+  // 6. Payment Gateway / Integration Selection ("Razorpay is selected for paid workshops", "Use Stripe")
+  const gatewayQuote = findExactMatch(
+    reply,
+    /\b(?:[a-z0-9\s]+)?(?:razorpay|stripe|paypal|payu|cashfree|phonepe|upi)\b[^.!?\n]*/i
+  );
+  if (gatewayQuote && !/\b(not\s+decided|undecided|not\s+sure|or)\b/i.test(gatewayQuote)) {
+    const gwName = gatewayQuote.match(/\b(razorpay|stripe|paypal|payu|cashfree|phonepe|upi)\b/i)?.[1] ?? gatewayQuote;
+    pushProposal(
+      (r) =>
+        r.category === "payments" &&
+        r.status !== "confirmed" &&
+        /\b(gateway|upi|card|payment\s+method|razorpay|stripe|refund)\b/i.test(`${r.statement} ${r.source_quote ?? ""}`),
+      `Confirmed payment gateway selected: ${gwName} ("${gatewayQuote.trim()}")`,
+      gatewayQuote.trim(),
+      "required",
+      `Payment gateway (${gwName}) confirmed by client follow-up.`,
+      "payments",
+      "D2_PAYMENTS"
+    );
+  }
+
+  // 7. Numeric Percentage Threshold Revision ("attendance threshold changes from 75% to 80%")
+  const pctChangeExec =
+    /(?:[^.!?\n]*?\b(?:changes?|updated?|revised|increased|reduced|raised|lowered|now)\b[^.!?\n]*?(?:from\s+(\d+(?:\.\d+)?%)\s+)?\bto\s+(\d+(?:\.\d+)?%)[^.!?\n]*)/i.exec(
+      reply
+    );
+  if (pctChangeExec) {
+    const newPct = pctChangeExec[2];
+    const oldPctHint = pctChangeExec[1];
+    const existingPctRec = records.find(
+      (r) =>
+        /\d+(?:\.\d+)?%/.test(`${r.statement} ${r.source_quote ?? ""} ${r.condition_text ?? ""}`) &&
+        (!oldPctHint || `${r.statement} ${r.source_quote ?? ""}`.includes(oldPctHint))
+    );
+    const updatedStmt = existingPctRec
+      ? existingPctRec.statement.replace(/\d+(?:\.\d+)?%/g, newPct)
+      : `Confirmed updated threshold rule: ${pctChangeExec[0].trim()}`;
+
+    pushProposal(
+      (r) => Boolean(existingPctRec && r.id === existingPctRec.id),
+      updatedStmt.includes(newPct) ? updatedStmt : `${updatedStmt} (updated to ${newPct})`,
+      pctChangeExec[0].trim(),
+      "required",
+      `Numeric threshold updated ${oldPctHint ? `from ${oldPctHint} ` : ""}to ${newPct}; dependent criteria require re-verification.`,
+      existingPctRec?.category ?? "features"
+    );
+  }
+
+  // 8. Numeric Duration Deadline Revision ("The deadline changes to 21 days" / "Extend the deadline from 15 days to 21 days")
+  const durChangeExec =
+    /(?:[^.!?\n]*?(?:\b(?:deadline|delivery|timeline|launch)\b[^.!?\n]*?\b(?:changes?|updated?|revised|extend(?:ed)?|moved|now)\b|\b(?:extend(?:ed)?|revise[sd]?|move[sd]?|change[sd]?|update[sd]?)\b[^.!?\n]*?\b(?:deadline|delivery|timeline|launch)\b)[^.!?\n]*?(?:\bto|\bnow)\s+(\d+\s+(?:business\s+|working\s+)?(?:days?|weeks?|months?))[^.!?\n]*)/i.exec(
+      reply
+    ) ??
+    /(?:[^.!?\n]*?\b(?:deadline|delivery|timeline|launch)\b[^.!?\n]*?\b(?:changes?|updated?|revised|extend(?:ed)?|moved|now)\b[^.!?\n]*?\b(\d+\s+(?:business\s+|working\s+)?(?:days?|weeks?|months?))[^.!?\n]*)/i.exec(
+      reply
+    );
+  if (durChangeExec && !dateMatch) {
+    const newDur = durChangeExec[1];
+    pushProposal(
+      (r) => r.category === "timeline" && /\b(\d+\s+(?:days?|weeks?|months?)|asap|next\s+|not\s+specified)/i.test(`${r.statement} ${r.source_quote ?? ""}`),
+      `Revised target delivery window: ${newDur} ("${durChangeExec[0].trim()}")`,
+      durChangeExec[0].trim(),
+      "required",
+      `Deadline duration revised to ${newDur} from client follow-up.`,
+      "timeline",
+      "D5_LAUNCH"
+    );
+  }
+
+  // 9. Explicit Feature Removal / Cancellation ("Multilingual support is removed entirely")
+  const removalRegex =
+    /([^.!?\n;]+?)\s+(?:is|are|was|were)\s+(?:removed|dropped|cancelled|canceled|eliminated)(?:\s+entirely|\s+completely)?|(?:remove|drop|cancel|eliminate)\s+([^.!?\n;]+?)(?:\s+entirely|\s+completely)?(?:[.,;!?]|$)/gi;
+  let remM: RegExpExecArray | null;
+  while ((remM = removalRegex.exec(reply)) !== null) {
+    const fullQuote = remM[0].replace(/[.,;!?]+$/, "").trim();
+    const subjPhrase = (remM[1] ?? remM[2] ?? "").trim();
+    if (!subjPhrase) continue;
+    const subjTokens = subjPhrase
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !/^(feature|support|option|item|requirement|this|that)$/.test(w));
+
+    const matchByTokens = (r: RequirementRecord) => {
+      const hay = `${r.statement} ${r.source_quote ?? ""}`.toLowerCase();
+      return subjTokens.length > 0 && subjTokens.some((tok) => hay.includes(tok));
+    };
+
+    pushProposal(
+      matchByTokens,
+      `Removed / excluded per client follow-up: ${subjPhrase}`,
+      fullQuote,
+      "excluded",
+      `Client explicitly removed "${subjPhrase}" — moved out of scope.`,
+      "features"
+    );
+  }
+
+  // 10. Conditional role / participant rules ("Allow external non-college participants to register, but certificates remain student-only")
+  const roleCondExec =
+    /([^.!?\n]*?\b(?:allow(?:ed)?|permit(?:ted)?|enable[sd]?|support(?:ed)?)\b[^.!?\n]*?\bbut\b[^.!?\n]*?\b(?:only\b|student-only|college\s+students?|restricted\s+to)\b[^.!?\n]*)/i.exec(
+      reply
+    );
+  if (roleCondExec) {
+    const condClause = roleCondExec[0].replace(/[.,;!?]+$/, "").trim();
+    pushProposal(
+      (r) =>
+        r.status !== "confirmed" &&
+        /\b(external|participant|guest|eligibility|role)\b/i.test(`${r.statement} ${r.source_quote ?? ""}`),
+      `Confirmed role-scoped rule: ${condClause}`,
+      condClause,
+      "required",
+      "Participant scope and restriction confirmed with explicit conditional boundary.",
+      "features"
+    );
+  }
+
+  // 11. Unchanged Budget / Constraint Confirmation ("The maximum budget remains ₹25,000")
+  const budgetRemainsQuote = findExactMatch(
+    reply,
+    /\b(?:[^.!?\n]*?\bbudget\b[^.!?\n]*?\b(?:remains?|unchanged|same|stays?)\b[^.!?\n]*[₹$€£]\s*\d[\d,]*(?:\.\d+)?)/i
+  );
+  if (budgetRemainsQuote) {
+    const cleanB = budgetRemainsQuote.replace(/[.,;!?]+$/, "").trim();
+    pushProposal(
+      (r) => r.category === "payments" && /\bbudget\b/i.test(`${r.statement} ${r.source_quote ?? ""}`),
+      `Budget constraint reconfirmed unchanged: ${cleanB}`,
+      cleanB,
+      "required",
+      "Existing budget ceiling explicitly reaffirmed unchanged by client reply.",
+      "payments"
+    );
+  }
+
   return proposals;
 }
 
@@ -262,10 +395,22 @@ export function applyApprovedPatches(
     if (idx >= 0) {
       const prev = updated[idx];
       const nextFlags = (prev.flags ?? []).filter(
-        (f) => f !== "RELATIVE_DATE" && f !== "TENTATIVE" && f !== "CONDITIONAL"
+        (f) =>
+          f !== "RELATIVE_DATE" &&
+          f !== "TENTATIVE" &&
+          f !== "CONDITIONAL" &&
+          f !== "OPTIONAL_DEFERRED" &&
+          f !== "ALTERNATIVE"
       );
       if (isConflictPatch && !nextFlags.includes("CONTRADICTION")) {
         nextFlags.push("CONTRADICTION");
+      }
+
+      // Refresh condition_text if a numeric threshold (%) changed inside the revised statement
+      let nextCondition = prev.condition_text;
+      const newPctMatch = p.proposedStatement.match(/\d+(?:\.\d+)?%/);
+      if (newPctMatch && prev.condition_text && /\d+(?:\.\d+)?%/.test(prev.condition_text)) {
+        nextCondition = prev.condition_text.replace(/\d+(?:\.\d+)?%/g, newPctMatch[0]);
       }
 
       updated[idx] = {
@@ -273,6 +418,7 @@ export function applyApprovedPatches(
         statement: p.proposedStatement,
         status: p.proposedStatus,
         polarity: p.proposedPolarity,
+        condition_text: nextCondition,
         // Keep original source span strictly untouched; record reply span separately!
         source_id: prev.source_quote ? prev.source_id ?? "src_orig" : p.replySourceId,
         source_quote: prev.source_quote,
@@ -291,8 +437,12 @@ export function applyApprovedPatches(
         flags: nextFlags,
         tags: [
           ...new Set([
-            ...(prev.tags ?? []).filter((t) => t !== "Needs Re-verification"),
-            isConflictPatch ? "Reply Conflict" : "Confirmed (v2)",
+            ...(prev.tags ?? []).filter((t) => t !== "Needs Re-verification" && t !== "Superseded"),
+            isConflictPatch
+              ? "Reply Conflict"
+              : p.proposedPolarity === "excluded"
+              ? "Excluded (v2)"
+              : "Confirmed (v2)",
           ]),
         ],
         edit_history: [...(prev.edit_history ?? []), rev],

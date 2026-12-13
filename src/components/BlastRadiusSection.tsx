@@ -433,6 +433,25 @@ export function BlastRadiusSection({
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-3 text-xs px-2.5 py-2 rounded border" style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}>
+              <span>
+                <strong>Directly impacted:</strong> {previewResult.report.directImpacts.length}
+              </span>
+              <span>
+                <strong>Indirect ripple:</strong> {previewResult.report.indirectImpacts.length}
+              </span>
+              {typeof previewResult.report.unaffectedCount === "number" && (
+                <span style={{ color: "var(--teal)" }}>
+                  <strong>Unaffected nodes:</strong> {previewResult.report.unaffectedCount}
+                </span>
+              )}
+              {(previewResult.report.potentialImpacts?.length ?? 0) > 0 && (
+                <span style={{ color: "var(--amber)" }}>
+                  <strong>Potentially affected:</strong> {previewResult.report.potentialImpacts!.length}
+                </span>
+              )}
+            </div>
+
             {previewResult.report.truncated && (
               <div
                 className="p-2.5 rounded border flex flex-wrap items-center justify-between gap-2 text-[11px]"

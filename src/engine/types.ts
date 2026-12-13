@@ -184,10 +184,48 @@ export interface ContradictionPair {
   reason: string;
 }
 
+export type ProcessingStateKind =
+  | "idle"
+  | "ai_in_progress"
+  | "ai_completed"
+  | "ai_unavailable"
+  | "timed_out"
+  | "offline_completed"
+  | "needs_review";
+
+export type SourceClauseCoverageStatus =
+  | "confirmed"
+  | "conditional"
+  | "excluded"
+  | "optional"
+  | "unresolved_decision"
+  | "superseded"
+  | "contextual"
+  | "duplicate"
+  | "needs_verification"
+  | "unprocessed";
+
+export interface SourceCoverageClause {
+  clauseId: string;
+  text: string;
+  offsets: [number, number];
+  status: SourceClauseCoverageStatus;
+  linkedRecordIds: string[];
+  note: string;
+}
+
+export interface SourceCoverageAudit {
+  totalClauses: number;
+  coveredCount: number;
+  unprocessedCount: number;
+  clauses: SourceCoverageClause[];
+}
+
 export interface GateResult {
   accepted: RequirementRecord[];
   quarantined: QuarantinedRecord[];
   contradictions: ContradictionPair[];
+  sourceCoverage?: SourceCoverageAudit;
 }
 
 export type DecisionTier = "P0" | "P1" | "P2";
@@ -257,6 +295,10 @@ export interface RankedQuestion {
   whyThisRank: string;
   targetsCriticalUnresolved: boolean;
   unlocksCount: number;
+  whyMatters?: string;
+  uncertaintyResolved?: string;
+  affectedRequirements?: string[];
+  blocksProgress?: boolean;
 }
 
 export interface GraphValidationResult {
@@ -288,6 +330,12 @@ export interface ReadinessAxisDetail {
   partial?: boolean;
 }
 
+export interface ReadinessPenaltyItem {
+  axis: string;
+  reason: string;
+  severity: "critical" | "moderate" | "minor";
+}
+
 export interface ReadinessReport {
   score: number;
   label: string;
@@ -298,6 +346,9 @@ export interface ReadinessReport {
   unresolvedConflictCount: number;
   axes: ReadinessAxisDetail[];
   calculationFormula: string;
+  positiveContributors?: string[];
+  penalties?: ReadinessPenaltyItem[];
+  topImprovements?: string[];
 }
 
 export type PreviewPrimitiveKind =
@@ -364,6 +415,7 @@ export interface AcceptanceCondition {
   status: AcceptanceStatus;
   needsReview: boolean;
   untestableReason?: string;
+  missingMeasurableTarget?: string;
   editedByUser?: boolean;
 }
 
@@ -638,6 +690,8 @@ export interface BlastRadiusReport {
   changeDescription: string;
   directImpacts: BlastRadiusImpactItem[];
   indirectImpacts: BlastRadiusImpactItem[];
+  potentialImpacts?: BlastRadiusImpactItem[];
+  unaffectedCount?: number;
   affectedDeliverables: BlastRadiusImpactItem[];
   invalidatedAcceptanceIds: string[];
   decisionsToReconfirm: string[];

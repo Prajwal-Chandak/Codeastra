@@ -322,9 +322,18 @@ export function QuestionsTab({
                 </button>
               </div>
 
-              <p className="text-sm font-medium mb-2" style={{ color: "var(--ink)" }}>
+              <p className="text-sm font-medium mb-1.5 leading-relaxed" style={{ color: "var(--ink)" }}>
                 {q.prompt}
               </p>
+
+              {q.whyMatters && (
+                <p className="text-xs mb-2 leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+                  <strong style={{ color: q.blocksProgress ? "var(--amber)" : "var(--ink)" }}>
+                    {q.blocksProgress ? "Progress blocker: " : "Why this helps: "}
+                  </strong>
+                  {q.whyMatters}
+                </p>
+              )}
 
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 {q.options.map((opt) => (
