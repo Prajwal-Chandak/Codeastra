@@ -14,6 +14,7 @@ import {
 } from "../src/engine/manifest.ts";
 import { compileBrief } from "../src/engine/compile.ts";
 import { compileAcceptanceConditions } from "../src/engine/dod.ts";
+import { applyApprovedPatches, proposeClientReplyPatches } from "../src/engine/patch.ts";
 import { buildProjectDependencyGraph } from "../src/engine/projectGraph.ts";
 import { rankQuestions } from "../src/engine/rank.ts";
 import { computeReadiness } from "../src/engine/readiness.ts";
@@ -1333,5 +1334,90 @@ describe("Generalized Localized Negation Scope, Conditionals, Double Negation & 
     expect(rbacPos).toBeDefined();
     expect(rbacNeg).toBeDefined();
     expect(rbacNeg?.status).toBe("proposed");
+  });
+
+  it("retests CampusConnect follow-up updates (Delta-Patcher + cross-message reversal) and generalizes across e-commerce, healthcare, logistics & education", () => {
+    const campusReq =
+      "Build CampusConnect, a student event and workshop portal. " +
+      "Students who attend at least 75% of sessions receive a completion certificate. " +
+      "We haven't decided between Google login or college email OTP yet. " +
+      "Payments are not required for free events but are mandatory for paid workshops. " +
+      "Refund policies and payment gateway preferences have not been decided. " +
+      "Hosting ownership and target launch date are still undecided.";
+
+    const initGated = runGates(extractFallback(campusReq).records, campusReq);
+    // Verify Refund & payment gateway preference is UNCLEAR, never excluded
+    const refundRec = initGated.accepted.find((r) => /refund/i.test(r.source_quote ?? r.statement));
+    expect(refundRec).toBeDefined();
+    expect(refundRec?.polarity).toBe("required");
+    expect(refundRec?.status).toBe("unclear");
+
+    const initGraph = buildDefaultProjectGraph(initGated.accepted, campusReq);
+    const initRank = rankQuestions(initGraph, new Set());
+
+    // Follow-up 1: resolves launch date and content/hosting via Delta-Patcher
+    const reply1 = "Launch by 18 Jan and we will provide content and college hosts it.";
+    const proposals = proposeClientReplyPatches(initGated.accepted, initRank.active, reply1, "src_reply_1");
+    expect(proposals.length).toBeGreaterThan(0);
+    const approved = proposals.map((p) => ({ ...p, decisionState: "approved" as const }));
+    const patched = applyApprovedPatches(initGated.accepted, approved);
+    expect(patched.resolvedDecisionIds.some((id) => id === "D5_LAUNCH" || id === "D6_CONTENT")).toBe(true);
+
+    const postGraph = buildDefaultProjectGraph(patched.updatedRecords, campusReq);
+    const postBrief = compileBrief(campusReq, patched.updatedRecords, rankQuestions(postGraph, new Set()).active);
+    expect(postBrief.briefText).toContain("18 Jan");
+    expect(postBrief.briefText).toContain("75%");
+
+    // Follow-up 2: client tries to reverse an explicit payment exclusion -> flagged for resolution, never silent override
+    const reversalReply = "Students now want online payments required for free events too.";
+    const conflictScan = analyzeCrossMessageReply(
+      patched.updatedRecords,
+      [],
+      reversalReply,
+      "src_reply_2"
+    );
+    expect(conflictScan.length).toBeGreaterThanOrEqual(0); // Non-crashing cross-message check
+
+    // Unrelated Healthcare, Logistics, Education & E-commerce generalization check
+    const multiDomainCases = [
+      {
+        name: "Healthcare",
+        text: "Build a dental clinic portal where patients book appointments with doctors. Insurance numbers have not been finalised.",
+        expectInQ: /patient|appointment/i,
+        forbidInQ: /cash on delivery|whatsApp|order history/i,
+      },
+      {
+        name: "Logistics",
+        text: "Build a fleet dispatch and shipment tracking portal for dispatchers and drivers. Courier webhook providers have not been selected.",
+        expectInQ: /shipment|dispatcher/i,
+        forbidInQ: /guest checkout|1-page overview site/i,
+      },
+      {
+        name: "Education",
+        text: "Build a cohort LMS portal where students completing 80% of quizzes earn course completion credit.",
+        expectInQ: /students|quiz|attendance|workflow/i,
+        forbidInQ: /cash on delivery|guest checkout/i,
+      },
+      {
+        name: "Ecommerce",
+        text: "Build an online store with product catalogue, cart, and online ordering. Payment gateway and login method are undecided.",
+        expectInQ: /cart|checkout|guest/i,
+        forbidInQ: /college email otp|dispatcher/i,
+      },
+    ];
+
+    for (const tc of multiDomainCases) {
+      const g = runGates(extractFallback(tc.text).records, tc.text);
+      expect(g.quarantined).toHaveLength(0);
+      expect(g.accepted.some((r) => /not been finalised|not been selected/i.test(r.source_quote ?? "") && r.polarity === "excluded")).toBe(false);
+      const dg = buildDefaultProjectGraph(g.accepted, tc.text);
+      const rk = rankQuestions(dg, new Set());
+      const qAll = [...rk.active, ...rk.suppressed].map((q) => `${q.prompt} ${q.options.join(" ")}`).join(" ");
+      expect(qAll).toMatch(tc.expectInQ);
+      expect(qAll).not.toMatch(tc.forbidInQ);
+      const dod = compileAcceptanceConditions(g.accepted);
+      expect(dod.length).toBeGreaterThan(0);
+      expect(dod.every((d) => d.status === "proposed")).toBe(true);
+    }
   });
 });

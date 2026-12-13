@@ -19,6 +19,7 @@ BriefReady enforces an absolute trust boundary between **candidate extraction** 
    - `buildEvidenceManifest` & `verifyEvidenceManifest`: Web Crypto SHA-256 digests over recursively sorted canonical JSON (`briefready-manifest-v1`).
 
 3. **Project Graph, Rework Blast Radius, Stress Test & Time Machine (`src/engine/graph.ts`, `src/engine/projectGraph.ts`, `src/engine/blastRadius.ts`, `src/engine/stressTest.ts`, `src/engine/timeline.ts`)**
+   - Domain-aware adaptive decision graph (`buildDefaultProjectGraph`) tailored to request archetypes (education portals, healthcare, logistics, e-commerce, restaurants, dashboards, static sites), explicit client actors, confirmed business rules, and unanswered ambiguities—suppressing already-answered decisions and irrelevant commerce/brochure prompts.
    - Heterogeneous typed graph connecting `requirement`, `deliverable`, `feature`, `constraint`, `decision`, `question`, `integration`, `responsibility`, and `acceptance` nodes via 8 directed edge types.
    - Cycle-safe BFS blast radius simulation supports pure non-mutating previews, explicit depth/node truncation metadata, idempotent application, DoD `needsReview` flagging, decision reopening (`findAffectedDecisionIds`), and exportable Markdown reports.
    - `runScopeStressTest` evaluates 6 operational constraint dimensions against live extracted requirements and graph complexity, reporting hypothetical feasibility conflicts cleanly without altering confirmed scope or inventing financial/hour estimates.
@@ -26,7 +27,7 @@ BriefReady enforces an absolute trust boundary between **candidate extraction** 
 
 4. **Clarification Optimiser, Mutation Lab, Negotiation & Perspective Translation (`src/engine/rank.ts`, `src/engine/counterfactual.ts`, `src/engine/mutationLab.ts`, `src/engine/negotiation.ts`, `src/engine/translator.ts`, `src/engine/dod.ts`)**
    - Combines greedy marginal-coverage selection with bounded counterfactual lookahead across `A / B / Not decided / Other` branches using semantic answer rules and uniform heuristic priors (`0.35 / 0.35 / 0.15 / 0.15`).
-   - `runMutationLaboratory` evaluates 11 non-mutating mutation operators against scope + DoD criteria and flags acceptance coverage gaps for human review. `compileAcceptanceConditions` guards against approving untestable DoD items and downgrades previously approved items to `proposed` when edited scope invalidates testability.
+   - `runMutationLaboratory` evaluates 11 non-mutating mutation operators against scope + DoD criteria and flags acceptance coverage gaps for human review. `compileAcceptanceConditions` generates observable requirement-specific positive and negative boundary criteria (e.g., `75%` attendance eligibility vs ineligibility, RBAC approvals), blocks approving untestable DoD items, and downgrades approved items to `proposed` on scope edits.
    - `generateNegotiationPackages` & `renameNegotiationPackage` model `Essential Launch`, `Balanced Delivery`, and `Complete Vision` tiers while enforcing mandatory-deferral client approval notices.
    - `translateScopeByPerspective` builds 5 stakeholder-aligned summaries sharing stable requirement IDs without promoting inferred developer/designer notes to confirmed scope.
 

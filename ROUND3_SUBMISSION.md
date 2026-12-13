@@ -28,8 +28,8 @@
 | :--- | :--- | :--- |
 | **Product Completeness** | 25 | Full pipeline from zero-login intake -> Gemini/offline extraction -> Evidence Gates -> Contradictions -> Stress Test -> Mutation Lab -> Scope Lab -> Clarifications -> Blast Radius -> Negotiation -> DoD -> Brief + Translator + Manifest + Handover Capsule |
 | **Delivery of Three Committed Improvements** | 20 | All 3 compulsory Round 3 improvements preserved, audited ([`AUDIT_REPORT.md`](AUDIT_REPORT.md)), regression-tested, and verified live on Vercel & localhost |
-| **Reliability Under Normal Use** | 20 | `93/93` Vitest tests, `52/52` benchmark, `12/12` unseen domains (`16.39ms` avg), `10/10` hostile + `6/6` API failure injections + `429` rate limit, `0` console errors |
-| **Usability & Real-World Fit** | 20 | Progressive 6-stage **Guided Mode** (default) + Purpose-Grouped **Expert Mode** (`Understand`, `Validate`, `Clarify`, `Plan`, `Deliver`), Client-View Final Brief default, Product Tour, responsive `1920px` / `1366px` / `768px` / `390px` viewports, Light/Dark themes |
+| **Reliability Under Normal Use** | 20 | `97/97` Vitest tests, `52/52` benchmark, `12/12` unseen domains (`13.91ms` avg), `10/10` hostile + `6/6` API failure injections + `429` rate limit, `0` console errors in pre-final browser pass (final UI edits verified via TypeScript/Vite build) |
+| **Usability & Real-World Fit** | 20 | Sticky progressive 6-stage **Guided Mode** (default) + Purpose-Grouped **Expert Mode**, expandable Evidence categories, auto-widened Client-View Final Brief default, contextual collapsible Source/Inspector panes, Product Tour, Light/Dark themes |
 | **Documentation & Roadmap** | 15 | Updated `README.md`, `AUDIT_REPORT.md`, `ARCHITECTURE.md`, `ALGORITHMS.md`, `TEST_REPORT.md`, `CHANGELOG.md`, `PRODUCT_ROADMAP.md`, and `ROUND3_SUBMISSION.md` with honest observed results & limits |
 
 ---

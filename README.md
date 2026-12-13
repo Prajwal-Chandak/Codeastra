@@ -88,11 +88,11 @@ flowchart TD
 ## 5. Verification Snapshot
 
 - **TypeScript (`npm run typecheck`)**: `0` errors
-- **Vitest (`npm test`)**: `93/93` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 26, `tests/enhancements.test.ts`: 9)
+- **Vitest (`npm test`)**: `97/97` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 30, `tests/enhancements.test.ts`: 9)
 - **Benchmark (`npm run benchmark`)**: `52/52` passed (`100.0%`)
-- **Unseen Real-World Evaluation (`scripts/evaluate-unseen.ts`)**: `12/12` domains passed (`16.39 ms` avg)
+- **Unseen Real-World Evaluation (`scripts/evaluate-unseen.ts`)**: `12/12` domains passed (`13.91 ms` avg)
 - **Hostile & Security QA (`scripts/phase3-qa.ts`)**: `10/10` hostile requests, `6/6` API failure injections, `429` rate-limit verification, zero leaked keys/localhost in `src/`, `api/`, or `dist/`
-- **Browser E2E (`vite preview` at `http://localhost:4173/` & live `https://briefready-beta-seven.vercel.app/`)**: Verified CampusConnect 75% business-rule confirmation vs undecided auth/payment/hosting, all 6 Guided Mode stages, Expert Mode innovations, SHA-256 Manifest, Handover Capsule, Light/Dark themes, and zero overflow across `1920×1080`, `1366×768`, `768×1024`, and `390×844` with `0` console errors. *(Note: `https://briefready-beta-seven.vercel.app/` serves the earlier pushed `main` commit until updated via GitHub/Vercel deploy, as `git`/`gh`/`vercel` CLIs are not installed on this Windows host.)*
+- **Browser E2E & Frozen Build Note**: Full desktop/mobile UI verification ran cleanly with `0` console errors across `1920×1080`, `1366×768`, `768×1024`, and `390×844` prior to the final targeted pass; after the final targeted refinement (`graph.ts`, `semantics.ts`, `dod.ts`, `EvidenceTab.tsx`, `GuidedStepperBar.tsx`, `BriefTab.tsx`, `App.tsx`), the production bundle compiled (`7.15s`), all `97/97` automated tests (covering CampusConnect + follow-up patches, Healthcare, Logistics, Education, and E-commerce) passed, and live browser re-run was blocked by IDE webview disconnection. *(Note: `https://briefready-beta-seven.vercel.app/` serves the earlier pushed `main` commit until uploaded/pushed via GitHub/Vercel, as `git`/`gh`/`vercel` CLIs are not installed on this Windows host.)*
 
 See [AUDIT_REPORT.md](AUDIT_REPORT.md), [TEST_REPORT.md](TEST_REPORT.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ALGORITHMS.md](ALGORITHMS.md) for complete evidence and honest limitations.
 
