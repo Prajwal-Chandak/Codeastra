@@ -9,12 +9,12 @@ export type GuidedStepSection =
 
 interface GuidedStepperBarProps {
   activeSection: string;
-  nextBestAction: { label: string; section: "evidence" | "scope" | "questions" | "acceptance" | "brief" | "blast" | "reliability" };
+  nextBestAction: { label: string; section: "evidence" | "stress" | "mutations" | "scope" | "questions" | "acceptance" | "negotiation" | "brief" | "blast" | "reliability" };
   unresolvedConflictCount: number;
   quarantinedCount: number;
   openQuestionsCount: number;
   pendingDoDCount: number;
-  onSelectSection: (sec: "overview" | "evidence" | "scope" | "questions" | "acceptance" | "brief" | "blast" | "reliability") => void;
+  onSelectSection: (sec: "overview" | "evidence" | "stress" | "mutations" | "scope" | "questions" | "acceptance" | "negotiation" | "brief" | "blast" | "reliability") => void;
 }
 
 const STEPS: Array<{ id: GuidedStepSection; step: number; label: string; hint: string }> = [

@@ -1,5 +1,6 @@
 import type {
   AcceptanceCondition,
+  CrossMessageConflict,
   DecisionResolution,
   ReadinessReport,
   RequirementRecord,
@@ -16,6 +17,7 @@ export function createTimelineSnapshot(input: {
   records: RequirementRecord[];
   resolutions: Record<string, DecisionResolution>;
   acceptanceConditions: AcceptanceCondition[];
+  conflicts?: CrossMessageConflict[];
   readiness: ReadinessReport;
   previous: TimelineSnapshot[];
 }): TimelineSnapshot[] {
@@ -57,6 +59,7 @@ export function createTimelineSnapshot(input: {
     })),
     resolutions: { ...input.resolutions },
     acceptanceConditions: input.acceptanceConditions.map((a) => ({ ...a })),
+    conflicts: input.conflicts ? input.conflicts.map((c) => ({ ...c })) : undefined,
   };
 
   const nextList = [...input.previous, snap];
@@ -242,6 +245,7 @@ export function restoreTimelineSnapshot(input: {
   restoredRecords: RequirementRecord[];
   restoredResolutions: Record<string, DecisionResolution>;
   restoredAcceptance: AcceptanceCondition[];
+  restoredConflicts: CrossMessageConflict[];
   nextTimeline: TimelineSnapshot[];
 } {
   const restoredRecords = input.targetSnap.records.map((r) => ({
@@ -252,6 +256,7 @@ export function restoreTimelineSnapshot(input: {
   }));
   const restoredResolutions = { ...input.targetSnap.resolutions };
   const restoredAcceptance = input.targetSnap.acceptanceConditions.map((a) => ({ ...a }));
+  const restoredConflicts = (input.targetSnap.conflicts ?? []).map((c) => ({ ...c }));
 
   const nextTimeline = createTimelineSnapshot({
     trigger: "initial",
@@ -260,6 +265,7 @@ export function restoreTimelineSnapshot(input: {
     records: restoredRecords,
     resolutions: restoredResolutions,
     acceptanceConditions: restoredAcceptance,
+    conflicts: restoredConflicts,
     readiness: input.currentReadiness,
     previous: input.currentTimeline,
   });
@@ -268,6 +274,7 @@ export function restoreTimelineSnapshot(input: {
     restoredRecords,
     restoredResolutions,
     restoredAcceptance,
+    restoredConflicts,
     nextTimeline,
   };
 }

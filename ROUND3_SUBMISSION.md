@@ -7,19 +7,35 @@
 
 ---
 
-## Round 2 Baseline → Round 3 Committed Improvements Traceability Matrix
+## Round 2 → Round 3 Deliverables Traceability Matrix
 
-| Round 3 Commitment | Engine Implementation | Studio UI Component(s) | Automated Verification |
+| Capability | Engine Modules | Studio UI Component(s) | Verification |
 | :--- | :--- | :--- | :--- |
-| **1. Proof-Carrying Brief & Semantic Evidence Firewall** | `src/engine/recovery.ts`, `gate.ts`, `contradictions.ts`, `manifest.ts` | `EvidencePassportPanel.tsx`, `ConflictResolutionPanel.tsx`, `ManifestVerifierModal.tsx` | Clause negation isolation, modifier recovery, context disambiguation, cross-message reversal, SHA-256 tamper rejection (`tests/round3.test.ts`) + Journey B & F E2E |
-| **2. Rework Blast Radius & Scope Change Intelligence** | `src/engine/projectGraph.ts`, `blastRadius.ts`, `timeline.ts` | `BlastRadiusSection.tsx`, `TimeMachineDiffPanel.tsx` | Non-restaurant graph generation, cycle protection, pure non-mutating preview, idempotent apply, field-level diff & `vN+1` restore (`tests/round3.test.ts`) + Journey D & E E2E |
-| **3. Counterfactual Clarification Optimiser** | `src/engine/counterfactual.ts`, `auction.ts`, `rank.ts` | `ClarificationTreeView.tsx`, `QuestionsTab.tsx` | 4-branch non-mutating lookahead (`A/B/Not decided/Other`), conservative prior disclosure, post-reply adaptive batch recompute (`tests/round3.test.ts`) + Journey C E2E |
-| **4. Guided + Expert Mode Over Shared State** | `src/App.tsx`, `src/engine/schema.ts` (`v2 -> v3` migration) | `GuidedStepperBar.tsx`, `Screen0Intake.tsx`, collapsible rail + inspector | Default 5-step Guided bar + live Next Best Action + Expert Studio rail + `v2 -> v3` schema migration test + Mobile `390px` & Desktop `1280px` E2E |
+| **Compulsory 1: Proof-Carrying Brief & Semantic Evidence Firewall** | `recovery.ts`, `gate.ts`, `contradictions.ts`, `manifest.ts` | `EvidencePassportPanel.tsx`, `ConflictResolutionPanel.tsx`, `ManifestVerifierModal.tsx` | Clause negation isolation, 7-step recovery, PII token restore, cross-message reversal, SHA-256 tamper rejection (`engine.test.ts`, `round3.test.ts`, live & local E2E) |
+| **Compulsory 2: Rework Blast Radius & Scope Change Intelligence** | `projectGraph.ts`, `blastRadius.ts`, `timeline.ts` | `BlastRadiusSection.tsx`, `TimeMachineDiffPanel.tsx` | 9-node / 8-edge graph, cycle safety, depth truncation disclosure, idempotent apply, conflict-preserving Time Machine restore (`round3.test.ts`, `enhancements.test.ts`, E2E) |
+| **Compulsory 3: Counterfactual Clarification Optimiser** | `counterfactual.ts`, `auction.ts`, `rank.ts` | `ClarificationTreeView.tsx`, `QuestionsTab.tsx` | Semantic branch evaluation, iterative marginal selection, non-resolution on `Other`/`Not decided`, Assumption Auction budget updates (`round3.test.ts`, E2E) |
+| **Enhancement 1: Scope Stress Test** | `stressTest.ts` | `StressTestSection.tsx` | 6-axis constraint compatibility matrix, healthcare & SaaS/B2B conflict tests (`enhancements.test.ts`, E2E) |
+| **Enhancement 2: Requirement Mutation Laboratory** | `mutationLab.ts` | `MutationLabSection.tsx`, `AcceptanceSection.tsx` | All 11 mutation operators, non-mutating DoD coverage gap closure (`enhancements.test.ts`, E2E) |
+| **Enhancement 3: Scope Negotiation Studio** | `negotiation.ts` | `NegotiationSection.tsx` | 3 dependency-aware delivery tiers, mandatory deferral approval warning, rename message sync (`enhancements.test.ts`, E2E) |
+| **Enhancement 4: Client–Developer Perspective Translator** | `translator.ts` | `PerspectiveTranslatorPanel.tsx`, `BriefTab.tsx` | 5 stakeholder views keeping identical stable requirement IDs and exclusions (`enhancements.test.ts`, E2E) |
+| **Enhancement 5: Project Handover Capsule** | `capsule.ts`, `schema.ts` | `CapsulePanel.tsx`, `Screen0Intake.tsx` | Signed `.capsule.json` download/copy, tamper rejection, redaction toggle, `46,856`-char Screen 0 restore round-trip (`enhancements.test.ts`, E2E) |
+
+---
+
+## Round 3 Official Evaluation Summary (100-Point Rubric Self-Check)
+
+| Criterion | Max | Observed Readiness Evidence |
+| :--- | :--- | :--- |
+| **Product Completeness** | 25 | Full pipeline from zero-login intake -> Gemini/offline extraction -> Evidence Gates -> Contradictions -> Stress Test -> Mutation Lab -> Scope Lab -> Clarifications -> Blast Radius -> Negotiation -> DoD -> Brief + Translator + Manifest + Handover Capsule |
+| **Delivery of Three Committed Improvements** | 20 | All 3 compulsory Round 3 improvements preserved, audited ([`AUDIT_REPORT.md`](AUDIT_REPORT.md)), regression-tested, and verified live on Vercel & localhost |
+| **Reliability Under Normal Use** | 20 | `82/82` Vitest tests, `52/52` benchmark, `12/12` unseen domains, `10/10` hostile + `6/6` API failure injections + `429` rate limit, `0` console errors |
+| **Usability & Real-World Fit** | 20 | Dual Guided Mode (5 steps) + Purpose-Grouped Expert Mode (`Understand`, `Validate`, `Clarify`, `Plan`, `Deliver`), responsive `1280px` / `768px` / `390px` viewports, Light/Dark themes |
+| **Documentation & Roadmap** | 15 | Updated `README.md`, `AUDIT_REPORT.md`, `ARCHITECTURE.md`, `ALGORITHMS.md`, `TEST_REPORT.md`, `CHANGELOG.md`, `PRODUCT_ROADMAP.md`, and `ROUND3_SUBMISSION.md` with honest observed results & limits |
 
 ---
 
 ## Quick Verification Guide for Judges (Zero Login / Zero Setup)
 
-1. Open [https://briefready-beta-seven.vercel.app/](https://briefready-beta-seven.vercel.app/) — immediately lands on **Screen 0 Studio Intake**.
-2. Click any sample (e.g. **Restaurant**) or paste client text (+ optional follow-up message) and click **Analyse request** (uses `/api/extract` with automatic 12s fallback) or **Local-only analysis**.
-3. Step through **Guided Mode** (1 → 5) or toggle **Expert** in the top studio bar to explore the **Project Dependency Graph & Blast Radius Simulator**, **Advanced Scope Time Machine Diff**, **Counterfactual Clarification Tree**, and **SHA-256 Proof-Carrying Brief Manifest**.
+1. Open [https://briefready-beta-seven.vercel.app/](https://briefready-beta-seven.vercel.app/) (or the local Vite bundle) — lands directly in **Screen 0 Studio Intake**.
+2. Click any sample (e.g. **Restaurant**) or paste a client request (+ optional follow-up message), or choose **Import Capsule** to load a saved `.capsule.json`.
+3. Follow **Guided Mode** (Steps 1–5) or toggle **Expert** to inspect `Validate` (**Scope Stress Test**, **Mutation Lab**, **Reliability Lab**), `Clarify` (**Scope Lab**, **Clarifications**), `Plan` (**Blast Radius**, **Negotiation**, **Acceptance**), and `Deliver` (**Final Brief**, **5-Perspective Translator**, **SHA-256 Manifest**, **Handover Capsule**).

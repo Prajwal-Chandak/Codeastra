@@ -24,9 +24,12 @@ interface OverviewSectionProps {
   onNavigate: (
     section:
       | "evidence"
+      | "stress"
+      | "mutations"
       | "scope"
       | "questions"
       | "acceptance"
+      | "negotiation"
       | "brief"
       | "blast"
       | "reliability"

@@ -38,9 +38,12 @@ interface CommandPaletteProps {
     section:
       | "overview"
       | "evidence"
+      | "stress"
+      | "mutations"
       | "scope"
       | "questions"
       | "acceptance"
+      | "negotiation"
       | "brief"
       | "blast"
       | "reliability"
@@ -123,6 +126,30 @@ export function CommandPalette({
           keywords: "clarifications questions auction budget graph reply",
           Icon: HelpCircle,
           run: () => onNavigateSection("questions"),
+        },
+        {
+          id: "nav_stress",
+          group: "Navigation",
+          label: "Go to Scope Stress Test (Feasibility)",
+          keywords: "stress test feasibility budget deadline hosting privacy",
+          Icon: ShieldAlert,
+          run: () => onNavigateSection("stress"),
+        },
+        {
+          id: "nav_mutations",
+          group: "Navigation",
+          label: "Go to Requirement Mutation Laboratory",
+          keywords: "mutation laboratory gaps negation boundary ambiguity",
+          Icon: FlaskConical,
+          run: () => onNavigateSection("mutations"),
+        },
+        {
+          id: "nav_negotiation",
+          group: "Navigation",
+          label: "Go to Scope Negotiation Studio (Packages)",
+          keywords: "negotiation studio packages essential balanced complete",
+          Icon: Sparkles,
+          run: () => onNavigateSection("negotiation"),
         },
         {
           id: "nav_blast",

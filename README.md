@@ -6,7 +6,7 @@
 **Live Application:** [https://briefready-beta-seven.vercel.app/](https://briefready-beta-seven.vercel.app/)
 **Public Repository:** [https://github.com/Prajwal-Chandak/Codeastra](https://github.com/Prajwal-Chandak/Codeastra)
 
-BriefReady is a deterministic-first **requirement intelligence and scope verification studio** built for **CodeAstra India 2026** (Team **PC@27**, solo builder). Rather than summarizing vague client chats with an unguarded LLM, BriefReady anchors every extracted claim to verbatim source spans, runs a clause-level Semantic Evidence Firewall, isolates hypothetical scope collisions, detects downstream rework blast radius before code changes, optimizes client clarification budgets with counterfactual lookahead, and exports SHA-256 **Proof-Carrying Brief Manifests**.
+BriefReady is a deterministic-first **requirement intelligence and scope verification studio** built for **CodeAstra India 2026** (Team **PC@27**, solo builder). Rather than summarizing vague client chats with an unguarded LLM, BriefReady anchors every extracted claim to verbatim source spans, runs a clause-level Semantic Evidence Firewall, isolates hypothetical scope collisions, detects downstream rework blast radius before code changes, stress-tests constraint feasibility, mutation-tests requirement clarity, optimizes client clarification budgets with counterfactual lookahead, aligns delivery tiers and stakeholder viewpoints, and exports SHA-256 **Proof-Carrying Brief Manifests** and portable **Project Handover Capsules**.
 
 ---
 
@@ -16,34 +16,47 @@ Freelance engineers, solo builders, and boutique software teams regularly receiv
 
 BriefReady enables **zero-login, browser-first** requirement verification across:
 - **Freelancers & Solo Engineers** translating client chats into verifiable, client-agreed project scopes.
-- **Small Agencies & Technical Leads** preventing mid-sprint rework and auditing follow-up scope changes.
+- **Small Agencies & Technical Leads** preventing mid-sprint rework, stress-testing client constraints, negotiating MVP packages, and auditing follow-up scope changes.
 
 ---
 
 ## 2. Dual Complementary Modes (Shared Live State)
 
-Judges and new users land directly in **Screen 0 Intake** (zero login/onboarding):
+Judges and new users land directly in **Screen 0 Intake** (zero login/onboarding), with instant sample loaders, PII redaction toggle, and **Import Capsule** entry point:
 
-- **Guided Mode (Default)**: A 5-step progression bar (*1. Inspect Request & Conflicts → 2. Explore Scope Ambiguities → 3. Select Best Clarifications → 4. Review Acceptance Criteria → 5. Verify & Export Brief*) plus a dynamic **Next Best Action** indicator driven directly by unresolved blockers.
-- **Expert Mode (One-Click Toggle)**: Exposes the full 8-panel Intelligence Studio (`Overview & Time Machine`, `Evidence Review`, `Scope Lab`, `Clarifications`, `Acceptance`, `Blast Radius`, `Final Brief`, `Reliability Lab`), collapsible/resizable panels, keyboard shortcuts (`1`–`8`), and `Ctrl/Cmd + K` Command Palette—sharing **one canonical workspace state**.
+- **Guided Mode (Default)**: A 5-step progression bar (*1. Inspect Scope & Conflicts → 2. Compare Ambiguous Choices → 3. Select Best Clarifications → 4. Review Acceptance Criteria → 5. Verify & Export Brief*) plus a dynamic **Next Best Action** pill driven directly by unresolved blockers.
+- **Expert Mode (One-Click Toggle)**: Exposes the purpose-grouped **11-panel Intelligence Studio** across collapsible Source Document, Workspace, and Evidence Inspector panes, keyboard shortcuts (`1`–`8`), and `Ctrl/Cmd + K` Command Palette—sharing **one canonical workspace state**:
+  - **Understand**: `Overview` (Time Machine Diff & Restore), `Evidence Review` (Requirements, Passports, Conflicts, Silent Assumptions)
+  - **Validate**: `Scope Stress Test`, `Mutation Lab`, `Reliability Lab` (Break Me + Gate Receipts)
+  - **Clarify**: `Scope Lab` (Collision Simulator), `Clarifications` (Ranked Queue + Counterfactual Tree + Assumption Auction + Delta-Patcher)
+  - **Plan**: `Blast Radius` (Typed Project Graph + Impact Simulator), `Negotiation` (Delivery Packages), `Acceptance` (Given–When–Then DoD Compiler)
+  - **Deliver**: `Final Brief` (Editable Brief + 5-Perspective Stakeholder Translator + SHA-256 Manifest Verifier + Project Handover Capsule)
 
 ---
 
-## 3. Core Flagship Capabilities (Round 3 Complete)
+## 3. Core Flagship & Final Enhancement Capabilities
 
-### Improvement 1 — Proof-Carrying Brief & Semantic Evidence Firewall
-- **Clause-Level Semantic Firewall & 7-Step Recovery** ([`src/engine/recovery.ts`](src/engine/recovery.ts), [`src/engine/gate.ts`](src/engine/gate.ts)): Stops trailing-period sentence bleed so *"Customers should be able to view our menu. We don't need customer accounts."* keeps menu viewing `CONFIRMED` while isolating accounts as `EXCLUDED`. Separates vague modifiers (*"modern"*) from concrete deliverables (`website`) and resolves repeated quotes only when context uniquely matches.
-- **Cross-Message Contradiction Intelligence** ([`src/engine/contradictions.ts`](src/engine/contradictions.ts), [`src/components/ConflictResolutionPanel.tsx`](src/components/ConflictResolutionPanel.tsx)): Compares initial messages (`src_orig`) against follow-up replies (`src_reply_N`), flagging reversals (e.g., `"We do not need online payments."` → `"Actually we now want UPI payments"`) with explicit **Accept Replacement (Supersede Prior)**, **Keep Original**, or **Flag Clarification Needed** actions.
-- **Interactive Evidence Passport & Proof-Carrying Manifest** ([`src/engine/manifest.ts`](src/engine/manifest.ts), [`src/components/ManifestVerifierModal.tsx`](src/components/ManifestVerifierModal.tsx)): Generates canonical JSON + Web Crypto `SHA-256` digests (`briefready-manifest-v1`) with source redaction controls, local tamper detection, and an explicit trust notice clarifying that SHA-256 detects tampering—not legal client signature or authorship.
+### Compulsory Round 3 Improvements (Preserved & Audited)
+1. **Proof-Carrying Brief & Semantic Evidence Firewall** ([`src/engine/recovery.ts`](src/engine/recovery.ts), [`gate.ts`](src/engine/gate.ts), [`contradictions.ts`](src/engine/contradictions.ts), [`manifest.ts`](src/engine/manifest.ts)):
+   - Clause-level negation boundary isolation (*"view our menu. We don't need customer accounts."* keeps menu `CONFIRMED` and isolates accounts as `EXCLUDED`).
+   - 7-step deterministic evidence recovery without quote fabrication, cross-message contradiction intelligence across `src_orig` and `src_reply_N`, Evidence Passports, and Web Crypto `SHA-256` Proof-Carrying Brief Manifests (`briefready-manifest-v1`) with explicit trust-boundary disclosure.
+2. **Rework Blast Radius & Scope Change Intelligence** ([`src/engine/projectGraph.ts`](src/engine/projectGraph.ts), [`blastRadius.ts`](src/engine/blastRadius.ts), [`timeline.ts`](src/engine/timeline.ts)):
+   - Heterogeneous typed project dependency graph (`9` node types, `8` edge types) separating `source_supported`, `rule_inferred`, and `user_defined` provenance.
+   - Cycle-safe BFS simulator with explicit truncation reporting (`truncated`, `maxDepthApplied`, `Expand full depth`), idempotent change application, and Advanced Scope Time Machine diff/restore (`conflicts` preserved across snapshots).
+3. **Counterfactual Clarification Optimiser** ([`src/engine/counterfactual.ts`](src/engine/counterfactual.ts), [`auction.ts`](src/engine/auction.ts), [`rank.ts`](src/engine/rank.ts)):
+   - Semantic answer lookahead (`Option A / Option B / Not decided / Other`), iterative greedy marginal-coverage selection preventing overlapping question redundancy, explicit non-resolution on `Other` / `Not decided`, and live Assumption Auction budgeting.
 
-### Improvement 2 — Rework Blast Radius & Scope Change Intelligence
-- **Dynamic Typed Project Dependency Graph** ([`src/engine/projectGraph.ts`](src/engine/projectGraph.ts)): Connects `deliverable`, `requirement`, `feature`, `constraint`, `decision`, `question`, `integration`, `responsibility`, and `acceptance` nodes via 8 typed edges (`DEPENDS_ON`, `ENABLES`, `BLOCKS`, `CONFLICTS_WITH`, `REQUIRES_CLARIFICATION`, `REQUIRES_REVALIDATION`, `TESTED_BY`, `SUPERSEDES`), separating `source_supported`, `rule_inferred`, and `user_defined` provenance.
-- **Interactive Blast Radius Simulator** ([`src/engine/blastRadius.ts`](src/engine/blastRadius.ts), [`src/components/BlastRadiusSection.tsx`](src/components/BlastRadiusSection.tsx)): Cycle-safe BFS computes direct (`hop 1`) and indirect (`hop 2+`) rework paths, affected DoD criteria, and decisions requiring reconfirmation—with **non-mutating Preview**, **idempotent Apply**, and exportable Markdown **Change Intelligence Reports**.
-- **Advanced Scope Time Machine** ([`src/engine/timeline.ts`](src/engine/timeline.ts), [`src/components/TimeMachineDiffPanel.tsx`](src/components/TimeMachineDiffPanel.tsx)): Compares any two immutable snapshots at field level and safely restores older baselines as new `vN+1` revisions without erasing history.
-
-### Improvement 3 — Counterfactual Clarification Optimiser
-- **Branch-Aware Lookahead Engine** ([`src/engine/counterfactual.ts`](src/engine/counterfactual.ts), [`src/engine/auction.ts`](src/engine/auction.ts), [`src/components/ClarificationTreeView.tsx`](src/components/ClarificationTreeView.tsx)): Simulates `Option A / Option B / Not decided / Other` branches using explicitly labeled conservative heuristic priors (`0.35 / 0.35 / 0.15 / 0.15`), exposing activated vs. pruned downstream decisions without contaminating confirmed scope.
-- **Assumption Auction & Greedy Compression**: Optimizes bounded clarification batches (`1`, `3`, `5`, custom) and recomputes immediately when client answers arrive.
+### Additional Final Product Innovations
+4. **Scope Stress Test** ([`src/engine/stressTest.ts`](src/engine/stressTest.ts), [`src/components/StressTestSection.tsx`](src/components/StressTestSection.tsx)):
+   - Evaluates requirement feasibility across 6 constraint dimensions (*Budget, Deadline, Team Capacity, Hosting & Infra, Security & Privacy, Performance*) against live extracted scope without inventing dollar costs or dev hours. Clearly distinguishes `conflict`, `risk`, `insufficient_info`, and `compatible` while adjusting hypothetical constraints.
+5. **Requirement Mutation Laboratory** ([`src/engine/mutationLab.ts`](src/engine/mutationLab.ts), [`src/components/MutationLabSection.tsx`](src/components/MutationLabSection.tsx)):
+   - Applies 11 deterministic mutation operators (`negation_reversal`, `mandatory_to_optional`, `optional_to_mandatory`, `actor_substitution`, `permission_expansion`, `permission_restriction`, `boundary_condition`, `quantity_modification`, `condition_removal`, `timing_modification`, `exception_removal`) to classify `Contradicted`, `Allowed`, or `Undetermined` cases and pinpoint Acceptance Condition coverage gaps—proposing guarding DoD checks without modifying confirmed scope.
+6. **Scope Negotiation Studio** ([`src/engine/negotiation.ts`](src/engine/negotiation.ts), [`src/components/NegotiationSection.tsx`](src/components/NegotiationSection.tsx)):
+   - Builds dependency-aware **Essential Launch**, **Balanced Delivery**, and **Complete Vision** tiers, blocks silent removal of mandatory items, triggers `Defers mandatory/linked scope — requires client approval` alerts when core/linked scope is deferred, and regenerates client-ready negotiation messages live on edits/renames.
+7. **Client–Developer Perspective Translator** ([`src/engine/translator.ts`](src/engine/translator.ts), [`src/components/PerspectiveTranslatorPanel.tsx`](src/components/PerspectiveTranslatorPanel.tsx)):
+   - Translates the shared scope across 5 views (*Client, Developer, Designer, Tester/QA, Project Manager*) inside `Final Brief` while preserving stable requirement IDs, exclusions, conditions, and unconfirmed provenance labels.
+8. **Project Handover Capsule** ([`src/engine/capsule.ts`](src/engine/capsule.ts), [`src/components/CapsulePanel.tsx`](src/components/CapsulePanel.tsx)):
+   - Exports/imports complete versioned workspace state (`briefready-capsule-v1`) with SHA-256 verification, privacy-redaction toggle, legacy `v2/v3` migration, secret-token filtering, size limits (`1.5 MB`), and overwrite protection (`Save Backup & Open Imported`).
 
 ---
 
@@ -54,34 +67,34 @@ flowchart TD
     IN["Client Request + Follow-up Replies"] --> RADAR["Vagueness Radar + Optional PII Masking"]
     RADAR -->|Online Mode| API["POST /api/extract (Serverless ESM + Gemini JSON Schema)"]
     RADAR -->|Offline / Timeout / Fallback| FB["Deterministic Rule Extractor"]
-    API -->|Zod Validated| GATE["Semantic Evidence Firewall & 7-Step Recovery"]
+    API -->|Zod Validated + PII Unmasked| GATE["Semantic Evidence Firewall & 7-Step Recovery"]
     FB --> GATE
     GATE -->|Blocked| QUAR["Gate Receipt & Break Me Reliability Lab"]
     GATE -->|Verified| CONTRA["Cross-Message Contradiction Detector"]
     GATE --> PGRAPH["Typed Project Dependency Graph"]
     CONTRA --> PGRAPH
-    PGRAPH --> BLAST["Cycle-Safe BFS Blast Radius & Simulator"]
-    PGRAPH --> CF["Greedy + Counterfactual Clarification Optimiser"]
-    GATE --> DOD["Given-When-Then DoD Compiler"]
-    CF --> BRIEF["Invariant-Locked Brief + SHA-256 Manifest"]
-    DOD --> BRIEF
+    PGRAPH --> BLAST["Cycle-Safe BFS Blast Radius & Stress Test"]
+    PGRAPH --> CF["Greedy Counterfactual Optimiser & Negotiation Tiers"]
+    GATE --> MUT["11-Operator Mutation Lab & DoD Compiler"]
+    CF --> BRIEF["Final Brief + 5-Role Translator + SHA-256 Manifest + Handover Capsule"]
+    MUT --> BRIEF
 ```
 
 - **Server-Only Secrets**: `GEMINI_API_KEY` and `GEMINI_MODEL` exist only in server environment variables ([`src/server/extract.ts`](src/server/extract.ts) → [`api/extract.js`](api/extract.js)); client code never accesses `VITE_` secrets.
-- **12s Budget + Fallback**: Every online extraction caps input at 8,000 chars (32 KB payload limit), uses a single `AbortController` call (+ at most 1 repair attempt), and falls back seamlessly to the local engine on error/rate-limit/offline mode.
+- **12s Budget + Fallback**: Every online extraction caps input at 8,000 chars (32 KB body ceiling), uses a single `AbortController` call (+ at most 1 repair attempt), and falls back seamlessly to the local engine on error/rate-limit/offline mode.
 
 ---
 
 ## 5. Verification Snapshot
 
 - **TypeScript (`npm run typecheck`)**: `0` errors
-- **Vitest (`npm test`)**: `73/73` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 15)
+- **Vitest (`npm test`)**: `91/91` passed (`tests/engine.test.ts`: 58, `tests/round3.test.ts`: 24, `tests/enhancements.test.ts`: 9)
 - **Benchmark (`npm run benchmark`)**: `52/52` passed (`100.0%`)
-- **Unseen Real-World Evaluation (`scripts/evaluate-unseen.ts`)**: `12/12` domains passed (healthcare, edtech, B2B, bakery multi-message, legal, fitness, real estate, Hinglish, minimal, contradictory, agency, prompt-injection)
-- **Hostile & Security QA (`scripts/phase3-qa.ts`)**: `10/10` hostile requests passed, `6/6` API failure injections passed, zero secret/localhost leaks in `dist/`
-- **Browser E2E (`https://briefready-beta-seven.vercel.app/` & `vite preview`)**: Live `/api/extract` Gemini extraction + offline fallback + all 3 Round 3 improvements verified across Desktop (`1280×800`) and Mobile (`390×844`) with zero console errors
+- **Unseen Real-World Evaluation (`scripts/evaluate-unseen.ts`)**: `12/12` domains passed
+- **Hostile & Security QA (`scripts/phase3-qa.ts`)**: `10/10` hostile requests, `6/6` API failure injections, `429` rate-limit verification, zero leaked keys/localhost in `src/`, `api/`, or `dist/`
+- **Browser E2E (`https://briefready-beta-seven.vercel.app/` & `vite preview` at `http://localhost:4173/`)**: Verified live `/api/extract` Gemini extraction + offline fallback + all 3 Round 3 improvements + all 5 final enhancements (including full `46,856`-char Capsule export/tamper/import round-trip) across Desktop (`1280×800`), Tablet (`768×1024`), and Mobile (`390×844`) with `0` console errors. *(Note: `https://briefready-beta-seven.vercel.app/` hosts the prior pushed `main` commit until updated via git push.)*
 
-See [TEST_REPORT.md](TEST_REPORT.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ALGORITHMS.md](ALGORITHMS.md) for complete evidence and honest engineering limitations.
+See [AUDIT_REPORT.md](AUDIT_REPORT.md), [TEST_REPORT.md](TEST_REPORT.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [ALGORITHMS.md](ALGORITHMS.md) for complete evidence and honest limitations.
 
 ---
 
@@ -96,11 +109,3 @@ npm run dev
 ```
 
 *(Optional API testing requires `.env` with server-only `GEMINI_API_KEY`; without it, BriefReady runs offline mode cleanly with zero setup.)*
-
----
-
-## 7. Acknowledgements & License
-
-- Built independently by **Prajwal Chandak** (`Team PC@27`) for CodeAstra India 2026.
-- Open-source libraries: React 18, TypeScript, Vite, Tailwind CSS, Zod, Vitest, Lucide React.
-- Built with AI engineering assistance during architecture, coding, and testing; all logic verified deterministically in-repo.

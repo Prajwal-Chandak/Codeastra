@@ -15,7 +15,9 @@ import {
   PanelLeft,
   PanelRight,
   RotateCcw,
+  Scale,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Trash2,
@@ -58,22 +60,33 @@ import {
 import { buildDecisionGraph, buildDefaultProjectGraph, findAffectedDecisionIds } from "./engine/graph";
 import { applyApprovedPatches, proposeClientReplyPatches } from "./engine/patch";
 import { maskPiiBeforeSend, restorePiiTokens } from "./engine/pii";
+import { buildHandoverCapsule } from "./engine/capsule";
 import { buildProjectDependencyGraph } from "./engine/projectGraph";
+import { runMutationLaboratory } from "./engine/mutationLab";
+import {
+  generateNegotiationPackages,
+  moveRequirementInPackage,
+  renameNegotiationPackage,
+} from "./engine/negotiation";
 import { runVaguenessRadar } from "./engine/radar";
 import { recomputeWithResolved } from "./engine/rank";
 import { computeReadiness } from "./engine/readiness";
 import { LlmExtractionSchema, migrateWorkspaceSnapshot } from "./engine/schema";
 import { generateScenarios, proposeFromScenarioChoice } from "./engine/simulator";
+import { createDefaultConstraintProfile, runScopeStressTest } from "./engine/stressTest";
 import { createTimelineSnapshot, restoreTimelineSnapshot } from "./engine/timeline";
 import type {
   AcceptanceCondition,
   AmbiguityCandidate,
   BlastRadiusReport,
+  CapsuleImportPreview,
   Category,
   CrossMessageConflict,
   DecisionNode,
   DecisionResolution,
   LlmExtractionResult,
+  MutationCaseResult,
+  NegotiationPackage,
   ProjectGraphEdge,
   ProposedPatch,
   QuarantinedRecord,
@@ -82,6 +95,7 @@ import type {
   SilentAssumption,
   SimulatorScenario,
   SourceMessage,
+  StressConstraintProfile,
   TimelineSnapshot,
   TimelineTrigger,
 } from "./engine/types";
@@ -98,13 +112,25 @@ const BlastRadiusSection = lazy(() =>
 const ScopeLabTab = lazy(() =>
   import("./components/ScopeLabTab").then((m) => ({ default: m.ScopeLabTab }))
 );
+const StressTestSection = lazy(() =>
+  import("./components/StressTestSection").then((m) => ({ default: m.StressTestSection }))
+);
+const MutationLabSection = lazy(() =>
+  import("./components/MutationLabSection").then((m) => ({ default: m.MutationLabSection }))
+);
+const NegotiationSection = lazy(() =>
+  import("./components/NegotiationSection").then((m) => ({ default: m.NegotiationSection }))
+);
 
 export type StudioSection =
   | "overview"
   | "evidence"
+  | "stress"
+  | "mutations"
   | "scope"
   | "questions"
   | "acceptance"
+  | "negotiation"
   | "brief"
   | "blast"
   | "reliability";
@@ -134,6 +160,14 @@ export default function App() {
   const [followUpDraft, setFollowUpDraft] = useState("");
   const [conflicts, setConflicts] = useState<CrossMessageConflict[]>([]);
   const [userEdges, setUserEdges] = useState<ProjectGraphEdge[]>([]);
+  const [stressConstraints, setStressConstraints] = useState<StressConstraintProfile>(() =>
+    createDefaultConstraintProfile("")
+  );
+  const [mutationTargetId, setMutationTargetId] = useState<string>("all");
+  const [customNegotiationState, setCustomNegotiationState] = useState<{
+    fingerprint: string;
+    packages: NegotiationPackage[];
+  } | null>(null);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [showLeftSource, setShowLeftSource] = useState(true);
   const [wideSourcePane, setWideSourcePane] = useState(false);
@@ -444,6 +478,51 @@ export default function App() {
     [ranker, graph, auctionBudget, resolvedDecisionIdSet]
   );
 
+  const stressReport = useMemo(
+    () =>
+      runScopeStressTest({
+        originalText: originalSourceText,
+        records: displayRecords,
+        acceptanceConditions: displayAcceptance,
+        resolutions: displayResolutions,
+        projectGraph,
+        constraints: stressConstraints,
+      }),
+    [originalSourceText, displayRecords, displayAcceptance, displayResolutions, projectGraph, stressConstraints]
+  );
+
+  const mutationReport = useMemo(
+    () =>
+      runMutationLaboratory(displayRecords, displayAcceptance, {
+        targetRecordId: mutationTargetId === "all" ? undefined : mutationTargetId,
+        maxRecords: 8,
+      }),
+    [displayRecords, displayAcceptance, mutationTargetId]
+  );
+
+  const scopePackageFingerprint = useMemo(
+    () =>
+      `${displayRecords.map((r) => `${r.id}:${r.status}:${r.polarity}:${r.statement}`).join("|")}::${displayAcceptance.map((a) => `${a.id}:${a.status}`).join("|")}`,
+    [displayRecords, displayAcceptance]
+  );
+
+  const autoNegotiationPackages = useMemo(
+    () =>
+      generateNegotiationPackages({
+        records: displayRecords,
+        acceptanceConditions: displayAcceptance,
+        decisionGraph: graph,
+        projectGraph,
+        stressReport,
+      }),
+    [displayRecords, displayAcceptance, graph, projectGraph, stressReport]
+  );
+
+  const negotiationPackages =
+    customNegotiationState && customNegotiationState.fingerprint === scopePackageFingerprint
+      ? customNegotiationState.packages
+      : autoNegotiationPackages;
+
   const nextBestAction = useMemo(() => {
     const openConflicts = conflicts.filter((c) => c.resolutionStatus === "unresolved").length;
     if (openConflicts > 0) {
@@ -465,10 +544,23 @@ export default function App() {
         section: "questions" as const,
       };
     }
+    const highStress = stressReport.findings.filter((f) => f.kind === "explicit_constraint_conflict").length;
+    if (highStress > 0) {
+      return {
+        label: `Check ${highStress} feasibility conflict${highStress > 1 ? "s" : ""}`,
+        section: "stress" as const,
+      };
+    }
     if (scenarios.length > 0 && ranker.active.length > 0) {
       return {
         label: "Compare scope paths in Lab",
         section: "scope" as const,
+      };
+    }
+    if (mutationReport.coverageGapCount > 0) {
+      return {
+        label: `Close ${mutationReport.coverageGapCount} DoD test gap(s)`,
+        section: "mutations" as const,
       };
     }
     const pendingDod = displayAcceptance.filter((a) => a.status === "proposed" || a.needsReview).length;
@@ -482,7 +574,7 @@ export default function App() {
       label: "Verify & export final brief",
       section: "brief" as const,
     };
-  }, [conflicts, quarantined.length, ranker.active, scenarios.length, displayAcceptance]);
+  }, [conflicts, quarantined.length, ranker.active, stressReport.findings, scenarios.length, mutationReport.coverageGapCount, displayAcceptance]);
 
   // Sync live DoD acceptance conditions on live record edits
   useEffect(() => {
@@ -518,7 +610,8 @@ export default function App() {
       nextRecords: RequirementRecord[],
       nextResolutions: Record<string, DecisionResolution>,
       nextAcceptance: AcceptanceCondition[],
-      rawTextForGraph: string
+      rawTextForGraph: string,
+      nextConflicts?: CrossMessageConflict[]
     ) => {
       const g = buildDefaultProjectGraph(nextRecords, rawTextForGraph, {
         aiExtraction,
@@ -539,12 +632,13 @@ export default function App() {
           records: nextRecords,
           resolutions: nextResolutions,
           acceptanceConditions: nextAcceptance,
+          conflicts: nextConflicts ?? conflicts,
           readiness: rd,
           previous: prev,
         })
       );
     },
-    [aiExtraction]
+    [aiExtraction, conflicts]
   );
 
   const applyPipelineCandidates = useCallback(
@@ -606,6 +700,9 @@ export default function App() {
       setQuarantined(gate.quarantined);
       setConflicts(initialConflicts);
       setUserEdges([]);
+      setStressConstraints(createDefaultConstraintProfile(rawText, gate.accepted));
+      setMutationTargetId("all");
+      setCustomNegotiationState(null);
       setFollowUpDraft("");
       setEngineMode(mode);
       setResolutions({});
@@ -642,6 +739,7 @@ export default function App() {
           records: gate.accepted,
           resolutions: {},
           acceptanceConditions: initDod,
+          conflicts: initialConflicts,
           readiness: rd,
           previous: [],
         })
@@ -758,6 +856,12 @@ export default function App() {
           provenance: "client_quote",
         }));
 
+        const restoredAmbiguities = valid.data.ambiguity_candidates.map((a) => ({
+          ...a,
+          phrase: restorePiiTokens(a.phrase, pii.redactions),
+          reason: restorePiiTokens(a.reason, pii.redactions),
+        }));
+
         setAnalysisStage("mapping");
         setProgressLabel("Mapping decision dependencies & compiling brief...");
         setAnalysisStage("compiling");
@@ -767,7 +871,7 @@ export default function App() {
           "hybrid",
           simulateHallucination,
           valid.data,
-          valid.data.ambiguity_candidates
+          restoredAmbiguities
         );
       } catch (err) {
         if (reqSeq !== analysisSeqRef.current) return;
@@ -1227,6 +1331,8 @@ export default function App() {
     setRecords(restored.restoredRecords);
     setResolutions(restored.restoredResolutions);
     setAcceptanceConditions(restored.restoredAcceptance);
+    setConflicts(restored.restoredConflicts);
+    setIsBriefManuallyEdited(false);
     setTimeline(restored.nextTimeline);
     setInspectingSnapshotVersion(null);
     showToast(`Restored state from v${version} as v${restored.nextTimeline[restored.nextTimeline.length - 1].version}`);
@@ -1238,6 +1344,9 @@ export default function App() {
     setFollowUpDraft("");
     setConflicts([]);
     setUserEdges([]);
+    setStressConstraints(createDefaultConstraintProfile(""));
+    setMutationTargetId("all");
+    setCustomNegotiationState(null);
     setSources([
       { id: "src_orig", kind: "original", label: "Original Request", text: "", receivedAt: "" },
     ]);
@@ -1248,6 +1357,11 @@ export default function App() {
     setRecords([]);
     setQuarantined([]);
     setResolutions({});
+    setConflicts([]);
+    setUserEdges([]);
+    setStressConstraints(createDefaultConstraintProfile(""));
+    setMutationTargetId("all");
+    setCustomNegotiationState(null);
     setTimeline([]);
     setInspectingSnapshotVersion(null);
     setProposedPatches([]);
@@ -1266,6 +1380,103 @@ export default function App() {
     showToast("Workspace cleared");
   };
 
+  const handleAddSuggestedDoDFromMutation = (item: MutationCaseResult) => {
+    if (isReadOnlySnapshot || !item.suggestedDoD) return;
+    const newAc: AcceptanceCondition = {
+      id: `dod_${item.id}`,
+      requirementId: item.requirementId,
+      requirementStatement: item.originalStatement,
+      given: item.suggestedDoD.given,
+      when: item.suggestedDoD.when,
+      then: item.suggestedDoD.then,
+      status: "proposed",
+      needsReview: false,
+      editedByUser: true,
+    };
+    setAcceptanceConditions((prev) => {
+      if (prev.some((a) => a.id === newAc.id)) return prev;
+      return [...prev, newAc];
+    });
+    showToast("Proposed guarding Acceptance Condition in Acceptance tab (not approved yet)");
+  };
+
+  const handleImportCapsule = async (
+    preview: CapsuleImportPreview,
+    stashCurrentFirst: boolean
+  ) => {
+    const cap = preview.capsule;
+    if (!cap) return;
+
+    if (stashCurrentFirst && records.length > 0) {
+      const backup = await buildHandoverCapsule({
+        projectId: "proj_stashed_backup",
+        projectTitle: "Stashed Before Import",
+        includeSources: true,
+        uiMode,
+        engineMode,
+        sources,
+        records,
+        resolutions,
+        conflicts,
+        acceptanceConditions,
+        completedChecklistIds,
+        userEdges,
+        editedBriefText,
+        isBriefManuallyEdited,
+        timeline,
+        dismissedAssumptionIds: Array.from(dismissedAssumptionIds),
+        negotiationPackages,
+        stressConstraints,
+      });
+      const blob = new Blob([JSON.stringify(backup, null, 2)], {
+        type: "application/json;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "briefready-stashed-backup.capsule.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    setUiMode(cap.uiMode);
+    setEngineMode(cap.engineMode);
+    setSources(cap.sources);
+    setActiveSourceId(cap.sources[0]?.id ?? "src_orig");
+    setInputText(cap.sources[0]?.text ?? "");
+    setRecords(cap.records);
+    setQuarantined([]);
+    setResolutions(cap.resolutions);
+    setConflicts(cap.conflicts);
+    setAcceptanceConditions(cap.acceptanceConditions);
+    setCompletedChecklistIds(cap.completedChecklistIds);
+    setUserEdges(cap.userEdges);
+    setEditedBriefText(cap.editedBriefText);
+    setIsBriefManuallyEdited(cap.isBriefManuallyEdited);
+    lastAutoBriefRef.current = cap.editedBriefText;
+    setHasBriefConflict(false);
+    setTimeline(cap.timeline);
+    setDismissedAssumptionIds(new Set(cap.dismissedAssumptionIds));
+    setInspectingSnapshotVersion(null);
+    if (cap.stressConstraints) {
+      setStressConstraints(cap.stressConstraints);
+    } else {
+      setStressConstraints(createDefaultConstraintProfile(cap.sources[0]?.text ?? "", cap.records));
+    }
+    if (cap.negotiationPackages?.length) {
+      const importedFp = `${cap.records.map((r) => `${r.id}:${r.status}:${r.polarity}:${r.statement}`).join("|")}::${cap.acceptanceConditions.map((a) => `${a.id}:${a.status}`).join("|")}`;
+      setCustomNegotiationState({ fingerprint: importedFp, packages: cap.negotiationPackages });
+    } else {
+      setCustomNegotiationState(null);
+    }
+    setSelectedRecordId(cap.records[0]?.id ?? null);
+    setScreen("workbench");
+    setActiveSection(cap.uiMode === "expert" ? "overview" : "evidence");
+    showToast(
+      `Loaded "${cap.projectTitle}" (${cap.records.length} requirements preserved)`
+    );
+  };
+
   const selectedRecord = useMemo(
     () => displayRecords.find((r) => r.id === selectedRecordId) ?? displayRecords[0] ?? null,
     [displayRecords, selectedRecordId]
@@ -1273,19 +1484,23 @@ export default function App() {
 
   const navItems: Array<{
     id: StudioSection;
+    group: "Understand" | "Validate" | "Clarify" | "Plan" | "Deliver";
     label: string;
-    key: string;
+    key?: string;
     Icon: typeof LayoutDashboard;
     count?: number;
   }> = [
-    { id: "overview", label: "Overview", key: "1", Icon: LayoutDashboard },
-    { id: "evidence", label: "Evidence Review", key: "2", Icon: Sparkles, count: displayRecords.length },
-    { id: "scope", label: "Scope Lab", key: "3", Icon: FlaskConical, count: scenarios.length },
-    { id: "questions", label: "Clarifications", key: "4", Icon: HelpCircle, count: ranker.active.length },
-    { id: "acceptance", label: "Acceptance", key: "5", Icon: CheckSquare, count: displayAcceptance.length },
-    { id: "blast", label: "Blast Radius", key: "6", Icon: GitBranch, count: projectGraph.edges.length },
-    { id: "brief", label: "Final Brief", key: "7", Icon: FileText },
-    { id: "reliability", label: "Reliability Lab", key: "8", Icon: ShieldAlert, count: quarantined.length },
+    { id: "overview", group: "Understand", label: "Overview", key: "1", Icon: LayoutDashboard },
+    { id: "evidence", group: "Understand", label: "Evidence Review", key: "2", Icon: Sparkles, count: displayRecords.length },
+    { id: "stress", group: "Validate", label: "Scope Stress Test", Icon: SlidersHorizontal, count: stressReport.findings.length },
+    { id: "mutations", group: "Validate", label: "Mutation Lab", Icon: FlaskConical, count: mutationReport.coverageGapCount || undefined },
+    { id: "reliability", group: "Validate", label: "Reliability Lab", key: "8", Icon: ShieldAlert, count: quarantined.length },
+    { id: "scope", group: "Clarify", label: "Scope Lab", key: "3", Icon: FlaskConical, count: scenarios.length },
+    { id: "questions", group: "Clarify", label: "Clarifications", key: "4", Icon: HelpCircle, count: ranker.active.length },
+    { id: "blast", group: "Plan", label: "Blast Radius", key: "6", Icon: GitBranch, count: projectGraph.edges.length },
+    { id: "negotiation", group: "Plan", label: "Negotiation", Icon: Scale, count: negotiationPackages.length },
+    { id: "acceptance", group: "Plan", label: "Acceptance", key: "5", Icon: CheckSquare, count: displayAcceptance.length },
+    { id: "brief", group: "Deliver", label: "Final Brief", key: "7", Icon: FileText },
   ];
 
   return (
@@ -1451,6 +1666,7 @@ export default function App() {
               onOpenBreakMe={() => setBreakMeModalOpen(true)}
               hasLocalSavedData={hasLocalSavedData}
               onDeleteLocalData={handleDeleteLocalData}
+              onImportCapsule={handleImportCapsule}
               onNotify={showToast}
             />
           </main>
@@ -1756,36 +1972,52 @@ export default function App() {
                 style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
                 aria-label="Studio workspace navigation"
               >
-                <div className="p-2 flex-1 space-y-0.5">
-                  {navItems.map(({ id, label, key, Icon, count }) => {
-                    const active = activeSection === id;
+                <div className="p-2 flex-1 space-y-2 overflow-y-auto">
+                  {(["Understand", "Validate", "Clarify", "Plan", "Deliver"] as const).map((groupName) => {
+                    const groupItems = navItems.filter((item) => item.group === groupName);
+                    if (groupItems.length === 0) return null;
                     return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setActiveSection(id)}
-                        title={`${label} (${key})`}
-                        className="w-full px-2.5 py-2 rounded text-xs font-medium flex items-center justify-between gap-2 transition-colors"
-                        style={{
-                          backgroundColor: active ? "var(--paper-subtle)" : "transparent",
-                          color: active ? "var(--ink)" : "var(--ink-secondary)",
-                          borderLeft: active ? "2px solid var(--teal)" : "2px solid transparent",
-                        }}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Icon
-                            className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: active ? "var(--teal)" : "var(--ink-muted)" }}
-                            aria-hidden="true"
-                          />
-                          {!railCollapsed && <span className="truncate">{label}</span>}
-                        </div>
-                        {!railCollapsed && typeof count === "number" && (
-                          <span className="text-[10px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-                            {count}
-                          </span>
+                      <div key={groupName} className="space-y-0.5">
+                        {!railCollapsed && (
+                          <div
+                            className="px-2.5 pt-1 pb-0.5 text-[10px] font-mono-code uppercase tracking-wider"
+                            style={{ color: "var(--ink-muted)" }}
+                          >
+                            {groupName}
+                          </div>
                         )}
-                      </button>
+                        {groupItems.map(({ id, label, key, Icon, count }) => {
+                          const active = activeSection === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setActiveSection(id)}
+                              title={key ? `${label} (${key})` : label}
+                              className="w-full px-2.5 py-1.5 rounded text-xs font-medium flex items-center justify-between gap-2 transition-colors"
+                              style={{
+                                backgroundColor: active ? "var(--paper-subtle)" : "transparent",
+                                color: active ? "var(--ink)" : "var(--ink-secondary)",
+                                borderLeft: active ? "2px solid var(--teal)" : "2px solid transparent",
+                              }}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Icon
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: active ? "var(--teal)" : "var(--ink-muted)" }}
+                                  aria-hidden="true"
+                                />
+                                {!railCollapsed && <span className="truncate">{label}</span>}
+                              </div>
+                              {!railCollapsed && typeof count === "number" && (
+                                <span className="text-[10px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
+                                  {count}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     );
                   })}
                 </div>
@@ -1958,6 +2190,11 @@ export default function App() {
                       acceptanceConditions={displayAcceptance}
                       readOnly={isReadOnlySnapshot}
                       onApproveDoD={(id) => {
+                        const targetDod = acceptanceConditions.find((ac) => ac.id === id);
+                        if (targetDod?.untestableReason) {
+                          showToast(`Blocked: ${targetDod.untestableReason}`);
+                          return;
+                        }
                         setAcceptanceConditions((prev) =>
                           prev.map((ac) => (ac.id === id ? { ...ac, status: "approved", needsReview: false } : ac))
                         );
@@ -1983,6 +2220,39 @@ export default function App() {
                     />
                   )}
 
+                  {activeSection === "stress" && (
+                    <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Scope Stress Test...</div>}>
+                      <StressTestSection
+                        report={stressReport}
+                        constraints={stressConstraints}
+                        onChangeConstraints={(next) => {
+                          if (!isReadOnlySnapshot) setStressConstraints(next);
+                        }}
+                        onResetConstraints={() => {
+                          setStressConstraints(
+                            createDefaultConstraintProfile(originalSourceText, displayRecords)
+                          );
+                          showToast("Reset hypothetical stress constraints to detected defaults");
+                        }}
+                        onCopyText={handleCopyText}
+                      />
+                    </Suspense>
+                  )}
+
+                  {activeSection === "mutations" && (
+                    <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Requirement Mutation Lab...</div>}>
+                      <MutationLabSection
+                        records={displayRecords}
+                        selectedTargetId={mutationTargetId}
+                        onChangeSelectedTargetId={setMutationTargetId}
+                        report={mutationReport}
+                        readOnly={isReadOnlySnapshot}
+                        onAddSuggestedDoD={handleAddSuggestedDoDFromMutation}
+                        onCopyText={handleCopyText}
+                      />
+                    </Suspense>
+                  )}
+
                   {activeSection === "blast" && (
                     <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Blast Radius & Graph...</div>}>
                       <BlastRadiusSection
@@ -2000,11 +2270,74 @@ export default function App() {
                     </Suspense>
                   )}
 
+                  {activeSection === "negotiation" && (
+                    <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Scope Negotiation Studio...</div>}>
+                      <NegotiationSection
+                        packages={negotiationPackages}
+                        records={displayRecords}
+                        readOnly={isReadOnlySnapshot}
+                        onMoveRequirement={(packageId, requirementId, targetBucket) => {
+                          if (isReadOnlySnapshot) return;
+                          const nextPackages = moveRequirementInPackage({
+                            packages: negotiationPackages,
+                            packageId,
+                            requirementId,
+                            targetBucket,
+                            records: displayRecords,
+                            acceptanceConditions: displayAcceptance,
+                            decisionGraph: graph,
+                            projectGraph,
+                            stressReport,
+                          });
+                          setCustomNegotiationState({
+                            fingerprint: scopePackageFingerprint,
+                            packages: nextPackages,
+                          });
+                        }}
+                        onRenamePackage={(packageId, newName) => {
+                          if (isReadOnlySnapshot) return;
+                          setCustomNegotiationState({
+                            fingerprint: scopePackageFingerprint,
+                            packages: renameNegotiationPackage({
+                              packages: negotiationPackages,
+                              packageId,
+                              newName,
+                              records: displayRecords,
+                            }),
+                          });
+                        }}
+                        onToggleApprovePackage={(packageId) => {
+                          if (isReadOnlySnapshot) return;
+                          setCustomNegotiationState({
+                            fingerprint: scopePackageFingerprint,
+                            packages: negotiationPackages.map((pkg) =>
+                              pkg.id === packageId
+                                ? { ...pkg, approvalRecorded: !pkg.approvalRecorded }
+                                : pkg
+                            ),
+                          });
+                          showToast("Updated package proposal recording state");
+                        }}
+                        onCopyText={handleCopyText}
+                      />
+                    </Suspense>
+                  )}
+
                   {activeSection === "brief" && (
                     <BriefTab
                       sources={sources}
                       snapshotVersion={timeline[timeline.length - 1]?.version ?? 1}
+                      uiMode={uiMode}
+                      engineMode={engineMode}
                       records={displayRecords}
+                      resolutions={displayResolutions}
+                      conflicts={conflicts}
+                      userEdges={userEdges}
+                      isBriefManuallyEdited={isBriefManuallyEdited}
+                      timeline={timeline}
+                      dismissedAssumptionIds={Array.from(dismissedAssumptionIds)}
+                      negotiationPackages={negotiationPackages}
+                      stressConstraints={stressConstraints}
                       compiled={compiled}
                       editedBriefText={editedBriefText}
                       onChangeEditedBriefText={(val) => {
@@ -2039,6 +2372,8 @@ export default function App() {
                       onRemoveRequirement={handleRemoveRequirement}
                       lastDeletedRecord={lastDeletedRecord}
                       onUndoDelete={handleUndoDelete}
+                      onImportCapsule={handleImportCapsule}
+                      onNotify={showToast}
                       onCopyText={handleCopyText}
                     />
                   )}

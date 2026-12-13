@@ -1,3 +1,7 @@
+import {
+  findBestAlignedProposition,
+  findOverlappingPropositions,
+} from "./semantics.ts";
 import type { RequirementRecord } from "./types.ts";
 
 export interface ClauseSpan {
@@ -151,10 +155,51 @@ export function attemptEvidenceRecovery(
   failureReason:
     | "quote not found in original"
     | "ambiguous quote"
-    | "vague aesthetic phrase cannot establish page count",
+    | "vague aesthetic phrase cannot establish page count"
+    | "mixed_proposition_scope",
   occurrences?: Array<[number, number]>
 ): RecoveryOutcome {
   const quote = rec.source_quote ?? "";
+
+  // Case 0: Multi-proposition sentence quote spanning opposing polarities — narrow cleanly to supporting verbatim proposition
+  if (failureReason === "mixed_proposition_scope" && occurrences && occurrences.length >= 1) {
+    const [spanStart, spanEnd] = occurrences[0];
+    const overlapping = findOverlappingPropositions(originalText, spanStart, spanEnd);
+    const aligned = findBestAlignedProposition(overlapping, rec.statement, rec.polarity);
+    if (
+      aligned &&
+      aligned.score > aligned.runnerUpScore &&
+      aligned.best.negation.effectivePolarity === (rec.polarity === "excluded" ? "excluded" : "required")
+    ) {
+      const trimmedBest = aligned.best.text.replace(/[.,;!?]+$/, "").trim();
+      const trimmedHits = trimmedBest.length >= 4 ? findExactOccurrences(originalText, trimmedBest) : [];
+      const chosenQuote = trimmedHits.length === 1 ? trimmedBest : aligned.best.text;
+      const subHits = trimmedHits.length === 1 ? trimmedHits : findExactOccurrences(originalText, aligned.best.text);
+      const exactOffsets: [number, number] =
+        subHits.length === 1 ? subHits[0] : [aligned.best.start, aligned.best.end];
+      const condSummary = aligned.best.linkedConditionText
+        ? aligned.best.linkedConditionText
+        : aligned.best.dependencyParentText
+        ? `Condition for: ${aligned.best.dependencyParentText}`
+        : aligned.best.scopeQualifier ?? null;
+
+      return {
+        recovered: true,
+        recoveryNote: "proposition_scoped",
+        record: {
+          ...rec,
+          source_quote: chosenQuote,
+          offsets: exactOffsets,
+          clause_text: aligned.best.text,
+          condition_text: condSummary,
+          verification_method: "evidence_recovery",
+          recovery_note: "proposition_scoped",
+          verification_explanation: `Scoped multi-proposition quotation to exact verbatim clause "${chosenQuote}" (${aligned.best.relation}) without altering original meaning.`,
+        },
+      };
+    }
+    return { recovered: false, record: rec };
+  }
 
   // Case 1: Vague modifier prefixed deliverable (e.g. "modern website for our restaurant" tagged scope_pages)
   if (failureReason === "vague aesthetic phrase cannot establish page count" && quote) {

@@ -143,6 +143,18 @@ export const RequirementRecordSchema = z.object({
   edit_history: z.array(RevisionEntrySchema).optional(),
   contradiction_quotes: z.array(z.string()).optional(),
   actor: z.enum(["client", "builder", "unspecified"]).optional(),
+  condition_text: z.string().nullable().optional(),
+  proposition_role: z
+    .enum([
+      "unconditional",
+      "conditional_requirement",
+      "conditional_exclusion",
+      "exception_gated",
+      "double_negation",
+      "scoped_requirement",
+      "scoped_exclusion",
+    ])
+    .optional(),
 });
 
 export const SourceMessageSchema = z.object({
@@ -392,6 +404,67 @@ export function migrateWorkspaceSnapshot(raw: unknown) {
   }
   return v3;
 }
+
+export const StressConstraintProfileSchema = z.object({
+  budgetTier: z.enum(["unspecified", "tight", "moderate", "flexible"]),
+  timelineTarget: z.enum(["unspecified", "urgent_days", "weeks_2_4", "multi_month"]),
+  teamSize: z.enum(["unspecified", "solo", "small_team", "full_squad"]),
+  hostingTier: z.enum(["unspecified", "static_free", "managed_cloud", "self_hosted"]),
+  complianceNeed: z.enum(["unspecified", "basic_https", "pii_sensitive"]),
+  concurrencyExpectation: z.enum(["unspecified", "standard", "high_load"]),
+});
+
+export const NegotiationPackageSchema = z.object({
+  id: z.enum(["essential_launch", "balanced_delivery", "complete_vision"]),
+  name: z.string().min(1).max(120),
+  description: z.string().max(500),
+  includedIds: z.array(z.string().min(1)),
+  optionalIds: z.array(z.string().min(1)),
+  deferredIds: z.array(z.string().min(1)),
+  mandatoryDependencyWarnings: z.array(
+    z.object({
+      deferredId: z.string().min(1),
+      statement: z.string().min(1),
+      reason: z.string().min(1),
+    })
+  ),
+  requiresClientApproval: z.boolean(),
+  unresolvedDecisionIds: z.array(z.string()),
+  acceptanceCoverageCount: z.number().int().nonnegative(),
+  acceptanceTotalCount: z.number().int().nonnegative(),
+  tradeoffs: z.array(z.string()),
+  relevantConstraints: z.array(z.string()),
+  negotiationMessage: z.string(),
+  approvalRecorded: z.boolean().optional(),
+});
+
+export const HandoverCapsuleV1Schema = z
+  .object({
+    schemaVersion: z.literal("briefready-capsule-v1"),
+    projectId: z.string().min(1),
+    projectTitle: z.string().min(1).max(180),
+    exportedAt: z.string().min(1),
+    includeSources: z.boolean(),
+    privacyRedacted: z.boolean(),
+    uiMode: z.enum(["guided", "expert"]),
+    engineMode: z.enum(["hybrid", "offline_fallback"]),
+    sources: z.array(SourceMessageSchema).min(1),
+    records: z.array(RequirementRecordSchema),
+    resolutions: z.record(DecisionResolutionSchema),
+    conflicts: z.array(CrossMessageConflictSchema),
+    acceptanceConditions: z.array(AcceptanceConditionSchema),
+    completedChecklistIds: z.record(z.boolean()),
+    userEdges: z.array(ProjectGraphEdgeSchema),
+    editedBriefText: z.string(),
+    isBriefManuallyEdited: z.boolean(),
+    timeline: z.array(TimelineSnapshotSchema).max(25),
+    dismissedAssumptionIds: z.array(z.string()).max(40),
+    negotiationPackages: z.array(NegotiationPackageSchema).max(5).optional(),
+    stressConstraints: StressConstraintProfileSchema.optional(),
+    integrityDigestSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    trustNotice: z.string().min(1),
+  })
+  .strict();
 
 export const ExtractApiInputSchema = z.object({
   text: z.string().min(1).max(8000),

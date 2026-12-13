@@ -16,6 +16,8 @@ import {
 import { useMemo, useState } from "react";
 import { runVaguenessRadar } from "../engine/radar";
 import { SAMPLE_REQUESTS, type SampleProjectRequest } from "../engine/samples";
+import type { CapsuleImportPreview } from "../engine/types";
+import { CapsulePanel } from "./CapsulePanel";
 
 export type AnalysisStage =
   | "received"
@@ -42,6 +44,7 @@ interface Screen0IntakeProps {
   onOpenBreakMe: () => void;
   hasLocalSavedData: boolean;
   onDeleteLocalData: () => void;
+  onImportCapsule: (preview: CapsuleImportPreview, stashCurrentFirst: boolean) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -71,10 +74,12 @@ export function Screen0Intake({
   onOpenBreakMe,
   hasLocalSavedData,
   onDeleteLocalData,
+  onImportCapsule,
   onNotify,
 }: Screen0IntakeProps) {
   const [showRadarPreview, setShowRadarPreview] = useState(true);
   const [showFollowUpBox, setShowFollowUpBox] = useState(false);
+  const [showCapsuleImport, setShowCapsuleImport] = useState(false);
   const radar = useMemo(() => runVaguenessRadar(text), [text]);
   const charCount = text.length;
   const overLimit = charCount > 8000;
@@ -528,6 +533,19 @@ export function Screen0Intake({
             <span>Break me</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowCapsuleImport((v) => !v)}
+            className="px-2.5 py-1 rounded border text-xs font-medium interactive-chip"
+            style={{
+              borderColor: showCapsuleImport ? "var(--teal)" : "var(--rule)",
+              color: showCapsuleImport ? "var(--teal)" : "var(--ink-secondary)",
+              backgroundColor: "var(--paper-elevated)",
+            }}
+          >
+            {showCapsuleImport ? "Hide capsule import" : "Import Capsule"}
+          </button>
+
           {hasLocalSavedData && (
             <button
               type="button"
@@ -546,6 +564,17 @@ export function Screen0Intake({
           )}
         </div>
       </div>
+
+      {showCapsuleImport && (
+        <div className="mt-4 animate-fade-up">
+          <CapsulePanel
+            mode="import_only"
+            projectHasActiveData={false}
+            onImportCapsule={onImportCapsule}
+            onNotify={onNotify}
+          />
+        </div>
+      )}
 
       {/* Honest Disclosure Line */}
       <p className="mt-2.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>

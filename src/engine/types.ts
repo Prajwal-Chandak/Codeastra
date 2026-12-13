@@ -43,6 +43,15 @@ export type VerificationMethod =
   | "human_edit"
   | "builder_proposal";
 
+export type PropositionRole =
+  | "unconditional"
+  | "conditional_requirement"
+  | "conditional_exclusion"
+  | "exception_gated"
+  | "double_negation"
+  | "scoped_requirement"
+  | "scoped_exclusion";
+
 export interface RequirementRecord {
   id: string;
   category: Category;
@@ -76,6 +85,8 @@ export interface RequirementRecord {
   edit_history?: RevisionEntry[];
   contradiction_quotes?: string[];
   actor?: "client" | "builder" | "unspecified";
+  condition_text?: string | null;
+  proposition_role?: PropositionRole;
 }
 
 export interface AmbiguityCandidate {
@@ -664,5 +675,217 @@ export interface CounterfactualQuestionAnalysis {
   branches: CounterfactualBranch[];
   explanation: string;
 }
+
+// ==================== Phase 2: Scope Stress Test Types ====================
+
+export type ConstraintDimension =
+  | "budget"
+  | "deadline"
+  | "team_resources"
+  | "infrastructure"
+  | "security_privacy"
+  | "performance";
+
+export interface StressConstraintProfile {
+  budgetTier: "unspecified" | "tight" | "moderate" | "flexible";
+  timelineTarget: "unspecified" | "urgent_days" | "weeks_2_4" | "multi_month";
+  teamSize: "unspecified" | "solo" | "small_team" | "full_squad";
+  hostingTier: "unspecified" | "static_free" | "managed_cloud" | "self_hosted";
+  complianceNeed: "unspecified" | "basic_https" | "pii_sensitive";
+  concurrencyExpectation: "unspecified" | "standard" | "high_load";
+}
+
+export type FeasibilityFindingKind =
+  | "explicit_constraint_conflict"
+  | "feasibility_risk"
+  | "missing_feasibility_info"
+  | "external_dependency_confirmation";
+
+export interface CompatibilityCell {
+  dimension: ConstraintDimension;
+  dimensionLabel: string;
+  status: "compatible" | "risk" | "conflict" | "insufficient_info";
+  summary: string;
+  relatedRequirementIds: string[];
+}
+
+export interface StressTestFinding {
+  id: string;
+  kind: FeasibilityFindingKind;
+  severity: "high" | "medium" | "low";
+  dimension: ConstraintDimension;
+  title: string;
+  explanation: string;
+  evidenceRefs: Array<{ requirementId: string; statement: string; quote: string | null }>;
+  recommendedAction: string;
+  suggestedQuestion: string;
+}
+
+export interface StressTestReport {
+  fingerprint: string;
+  feasibilityEstablished: boolean;
+  overallStatus:
+    | "insufficient_info"
+    | "conflicts_detected"
+    | "risks_flagged"
+    | "feasible_with_caveats";
+  compatibilityMatrix: CompatibilityCell[];
+  findings: StressTestFinding[];
+  summaryNote: string;
+  isHypotheticalOnly: true;
+}
+
+// ==================== Phase 3: Scope Negotiation Studio Types ====================
+
+export type PackageTierId = "essential_launch" | "balanced_delivery" | "complete_vision";
+
+export interface NegotiationPackage {
+  id: PackageTierId;
+  name: string;
+  description: string;
+  includedIds: string[];
+  optionalIds: string[];
+  deferredIds: string[];
+  mandatoryDependencyWarnings: Array<{
+    deferredId: string;
+    statement: string;
+    reason: string;
+  }>;
+  requiresClientApproval: boolean;
+  unresolvedDecisionIds: string[];
+  acceptanceCoverageCount: number;
+  acceptanceTotalCount: number;
+  tradeoffs: string[];
+  relevantConstraints: string[];
+  negotiationMessage: string;
+  approvalRecorded?: boolean;
+}
+
+// ==================== Phase 4: Perspective Translator Types ====================
+
+export type StakeholderPerspectiveId = "client" | "developer" | "designer" | "tester" | "pm";
+
+export type TranslatedItemKind =
+  | "confirmed_requirement"
+  | "derived_consideration"
+  | "suggested_approach"
+  | "unresolved_decision";
+
+export interface TranslatedRequirementView {
+  requirementId: string;
+  category: Category;
+  baseStatement: string;
+  baseStatus: RecordStatus;
+  basePolarity: Polarity;
+  itemKind: TranslatedItemKind;
+  translatedSummary: string;
+  notes: string[];
+  constraintsAndExclusions: string[];
+  acceptanceConditionIds: string[];
+}
+
+export interface StakeholderHandoverReport {
+  perspective: StakeholderPerspectiveId;
+  perspectiveLabel: string;
+  summary: string;
+  items: TranslatedRequirementView[];
+  markdownExport: string;
+}
+
+// ==================== Phase 5: Requirement Mutation Laboratory Types ====================
+
+export type MutationOperator =
+  | "negation_reversal"
+  | "mandatory_to_optional"
+  | "optional_to_mandatory"
+  | "actor_substitution"
+  | "permission_expansion"
+  | "permission_restriction"
+  | "boundary_condition"
+  | "quantity_modification"
+  | "condition_removal"
+  | "timing_modification"
+  | "exception_removal";
+
+export type MutationClassification = "contradicted" | "allowed" | "undetermined";
+
+export interface MutationCaseResult {
+  id: string;
+  requirementId: string;
+  originalStatement: string;
+  originalStatus: RecordStatus;
+  operator: MutationOperator;
+  operatorLabel: string;
+  mutatedInterpretation: string;
+  classification: MutationClassification;
+  acceptanceCoverageGap: boolean;
+  gapExplanation?: string;
+  supportingEvidence: string | null;
+  explanation: string;
+  clarificationSuggestion?: string;
+  suggestedDoD?: { given: string; when: string; then: string };
+}
+
+export interface MutationLabReport {
+  fingerprint: string;
+  evaluatedCount: number;
+  contradictedCount: number;
+  allowedCount: number;
+  undeterminedCount: number;
+  coverageGapCount: number;
+  evaluatedDetectionRatePct: number | null;
+  coverageDisclaimer: string;
+  results: MutationCaseResult[];
+}
+
+// ==================== Phase 6: Project Handover Capsule Types ====================
+
+export interface HandoverCapsuleV1 {
+  schemaVersion: "briefready-capsule-v1";
+  projectId: string;
+  projectTitle: string;
+  exportedAt: string;
+  includeSources: boolean;
+  privacyRedacted: boolean;
+  uiMode: "guided" | "expert";
+  engineMode: "hybrid" | "offline_fallback";
+  sources: SourceMessage[];
+  records: RequirementRecord[];
+  resolutions: Record<string, DecisionResolution>;
+  conflicts: CrossMessageConflict[];
+  acceptanceConditions: AcceptanceCondition[];
+  completedChecklistIds: Record<string, boolean>;
+  userEdges: ProjectGraphEdge[];
+  editedBriefText: string;
+  isBriefManuallyEdited: boolean;
+  timeline: TimelineSnapshot[];
+  dismissedAssumptionIds: string[];
+  negotiationPackages?: NegotiationPackage[];
+  stressConstraints?: StressConstraintProfile;
+  integrityDigestSha256?: string;
+  trustNotice: string;
+}
+
+export interface CapsuleImportPreview {
+  valid: boolean;
+  schemaVersionDetected: string | null;
+  compatible: boolean;
+  issues: string[];
+  warnings: string[];
+  digestStatus: "verified" | "mismatch" | "not_present";
+  summary: {
+    sourceCount: number;
+    recordCount: number;
+    confirmedCount: number;
+    exclusionCount: number;
+    acceptanceCount: number;
+    conflictCount: number;
+    timelineCount: number;
+    packageCount: number;
+    redactedSources: boolean;
+  };
+  capsule: HandoverCapsuleV1 | null;
+}
+
 
 

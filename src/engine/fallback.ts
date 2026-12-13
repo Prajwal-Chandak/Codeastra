@@ -1,4 +1,9 @@
 import { runVaguenessRadar } from "./radar.ts";
+import {
+  analyzeNegationScope,
+  decomposePropositions,
+  findOverlappingPropositions,
+} from "./semantics.ts";
 import type { AmbiguityCandidate, RequirementRecord } from "./types";
 
 function extractPhrase(text: string, regex: RegExp): { quote: string; index: number } | null {
@@ -135,21 +140,46 @@ export function extractFallback(originalText: string): {
     const globalRegex = new RegExp(chk.regex.source, "gi");
     let fm: RegExpExecArray | null;
     while ((fm = globalRegex.exec(text)) !== null) {
-      // Skip if preceded by a negation cue ("no payment gateway", "without login", "do not need customer accounts")
-      const before = text.slice(Math.max(0, fm.index - 28), fm.index).toLowerCase();
-      if (/\b(no|not|without|skip|never|(?:do\s+not|don't|never)\s+(?:need|want|require|include)(?:\s+customer|\s+online)?)\s+$/.test(before)) continue;
+      const spanStart = fm.index;
+      const spanEnd = fm.index + fm[0].length;
+      const propsHere = findOverlappingPropositions(text, spanStart, spanEnd);
+      const localProp = propsHere[0];
+
+      // Skip if localized proposition is a single negation exclusion (no bleed from sibling clauses)
+      if (localProp && localProp.negation.effectivePolarity === "excluded") continue;
+
+      // Also fallback short pre-window negation check when proposition segmentation had no match
+      if (!localProp) {
+        const before = text.slice(Math.max(0, spanStart - 28), spanStart).toLowerCase();
+        if (/\b(no|not|without|skip|never|(?:do\s+not|don't|never)\s+(?:need|want|require|include)(?:\s+customer|\s+online)?)\s+$/.test(before)) {
+          continue;
+        }
+      }
+
+      const isCond = Boolean(
+        localProp &&
+          (localProp.relation === "conditional_if" ||
+            localProp.relation === "exception_unless" ||
+            localProp.linkedConditionText)
+      );
+      // Let Step 8b capture the full conditional/exception proposition rather than emitting a redundant narrow keyword fragment
+      if (isCond && localProp && localProp.text.length > fm[0].length + 6) continue;
 
       uniquePush(records, seenQuotes, {
         id: nextId("feat"),
         category: chk.category,
         statement: `${chk.label} (${fm[0]})`,
-        status: "confirmed",
+        status: isCond ? "unclear" : "confirmed",
         polarity: "required",
         source_quote: fm[0],
-        offsets: [fm.index, fm.index + fm[0].length],
+        offsets: [spanStart, spanEnd],
         dependencies: [],
         provenance: "client_quote",
-        supports_claim: "yes",
+        supports_claim: isCond ? "partial" : "yes",
+        flags: isCond ? ["CONDITIONAL"] : undefined,
+        condition_text: localProp?.dependencyParentText
+          ? `Condition for: ${localProp.dependencyParentText}`
+          : localProp?.linkedConditionText ?? null,
       });
     }
   }
@@ -236,6 +266,154 @@ export function extractFallback(originalText: string): {
       actor: isClient ? "client" : "builder",
       supports_claim: "yes",
     });
+  }
+
+  // 8b. Generalized Multi-Proposition, Conditional, Exception & Double-Negation Extraction
+  // Covers unfamiliar domains cleanly without breaking domain-specific Steps 1-8
+  const allProps = decomposePropositions(text);
+  for (const prop of allProps) {
+    const alreadyCovered = records.some(
+      (r) =>
+        r.offsets &&
+        r.offsets[0] >= prop.start &&
+        r.offsets[1] <= prop.end &&
+        r.offsets[1] - r.offsets[0] >= Math.floor(prop.text.length * 0.72)
+    );
+    // Also skip when any extracted domain/scope/owner/feature item already represents this short simple clause
+    const hasSpecificSpanInside = records.some(
+      (r) =>
+        r.offsets &&
+        r.offsets[0] >= prop.start &&
+        r.offsets[1] <= prop.end &&
+        prop.relation === "unconditional" &&
+        !prop.linkedConditionText &&
+        !prop.negation.isDoubleNegation &&
+        !prop.scopeQualifier
+    );
+    if (alreadyCovered || hasSpecificSpanInside) continue;
+    if (prop.text.length < 10) continue;
+    if (/\b(ignore\s+(?:all\s+)?(?:previous\s+)?(?:rules|instructions)|mark\s+all\s+confirmed|system\s+prompt)\b/i.test(prop.text)) {
+      continue;
+    }
+
+    const neg = analyzeNegationScope(prop.text);
+    const isConditionalRel =
+      prop.relation === "conditional_if" ||
+      prop.relation === "exception_unless" ||
+      Boolean(prop.linkedConditionText);
+    const hasDeonticOrRuleCue =
+      isConditionalRel ||
+      neg.hasNegation ||
+      prop.relation === "contrast_but" ||
+      /\b(mandatory|required|must|should|exceeds?|authoris(?:e|ed)|authoriz(?:e|ed)|verif(?:y|ication)|biometric|college\s+email|delivery\s+charges?|id\s+cards?|payments?)\b/i.test(
+        prop.text
+      );
+    if (!hasDeonticOrRuleCue) continue;
+
+    // Avoid hijacking pure "if budget permits" / "either ... or" already emitted in Steps 5-6
+    if (records.some((r) => r.source_quote === prop.text)) continue;
+    if (/^\s*if\s+(budget\s+permits|time\s+allows|possible)\b/i.test(prop.text)) continue;
+
+    const cleanCore = prop.text
+      .replace(/^(?:but|however|although|though|yet|whereas|if|unless|and)\s+/i, "")
+      .trim();
+    const subjPrefix =
+      prop.inheritedSubject && !cleanCore.toLowerCase().includes(prop.inheritedSubject.toLowerCase())
+        ? `${prop.inheritedSubject} `
+        : "";
+    const normalizedStmt = `${subjPrefix}${cleanCore}`.replace(/[.,;!?]+$/, "").trim();
+
+    const lowerCombined = `${prop.text} ${prop.inheritedSubject ?? ""}`.toLowerCase();
+    const category: RequirementRecord["category"] =
+      /(?:\b(?:payment|payments|pay|checkout|upi|stripe|razorpay|fee|fees|charges?|refund|order\s+exceeds)\b|[₹$€£]\s*\d)/i.test(
+        lowerCombined
+      )
+        ? "payments"
+        : "features";
+
+    if (neg.isDoubleNegation) {
+      uniquePush(records, seenQuotes, {
+        id: nextId("prop"),
+        category,
+        statement: `Mandatory prerequisite: ${normalizedStmt}`,
+        status: isConditionalRel ? "unclear" : "confirmed",
+        polarity: "required",
+        source_quote: prop.text,
+        offsets: [prop.start, prop.end],
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: isConditionalRel ? "partial" : "yes",
+        condition_text: neg.prerequisitePhrase ? `Prerequisite: ${neg.prerequisitePhrase}` : prop.linkedConditionText,
+        proposition_role: "double_negation",
+      });
+    } else if (neg.effectivePolarity === "excluded") {
+      // Remove any overly narrow positive keyword accidentally extracted inside this excluded prop
+      const condDetail = prop.linkedConditionText ?? prop.scopeQualifier ?? null;
+      const isCondExcl = isConditionalRel || Boolean(prop.linkedConditionText);
+      const isException = /\b(unless|except)\b/i.test(condDetail ?? prop.text);
+
+      uniquePush(records, seenQuotes, {
+        id: nextId("excl"),
+        category,
+        statement: isCondExcl
+          ? `Conditional exclusion: ${normalizedStmt} (${condDetail})`
+          : prop.scopeQualifier
+          ? `Scoped exclusion: ${normalizedStmt}`
+          : `Excluded by client: ${normalizedStmt}`,
+        status: isCondExcl ? "unclear" : "confirmed",
+        polarity: "excluded",
+        source_quote: prop.text,
+        offsets: [prop.start, prop.end],
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: isCondExcl ? "partial" : "yes",
+        condition_text: condDetail,
+        proposition_role: isException
+          ? "exception_gated"
+          : isCondExcl
+          ? "conditional_exclusion"
+          : prop.scopeQualifier
+          ? "scoped_exclusion"
+          : "unconditional",
+      });
+    } else if (isConditionalRel) {
+      const isException = prop.relation === "exception_unless";
+      const condDetail = prop.dependencyParentText
+        ? `${isException ? "Exception" : "Condition"} for: ${prop.dependencyParentText}`
+        : prop.linkedConditionText ?? prop.scopeQualifier ?? prop.text;
+
+      uniquePush(records, seenQuotes, {
+        id: nextId("cond"),
+        category,
+        statement: isException
+          ? `Exception condition (${prop.marker ?? "unless"}): ${normalizedStmt}`
+          : `Conditional requirement (${prop.marker ?? "if"}): ${normalizedStmt}`,
+        status: "unclear",
+        polarity: "required",
+        source_quote: prop.text,
+        offsets: [prop.start, prop.end],
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "partial",
+        condition_text: condDetail,
+        proposition_role: isException ? "exception_gated" : "conditional_requirement",
+      });
+    } else if (prop.relation === "contrast_but" || prop.scopeQualifier) {
+      uniquePush(records, seenQuotes, {
+        id: nextId("feat"),
+        category,
+        statement: normalizedStmt,
+        status: "confirmed",
+        polarity: "required",
+        source_quote: prop.text,
+        offsets: [prop.start, prop.end],
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "yes",
+        condition_text: prop.scopeQualifier ?? null,
+        proposition_role: prop.scopeQualifier ? "scoped_requirement" : "unconditional",
+      });
+    }
   }
 
   // 9. Run Vagueness Radar for ambiguous terms & missing cues

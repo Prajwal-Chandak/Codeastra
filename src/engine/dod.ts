@@ -126,8 +126,12 @@ export function compileAcceptanceConditions(
 
     if (prev) {
       const statementChanged = prev.requirementStatement !== rec.statement;
+      // Downgrade previously approved DoD to proposed if requirement becomes untestable or changes statement
+      const nextStatus =
+        untestableReason || statementChanged ? ("proposed" as const) : prev.status;
       result.push({
         ...prev,
+        status: nextStatus,
         requirementStatement: rec.statement,
         untestableReason,
         needsReview: prev.needsReview || statementChanged,

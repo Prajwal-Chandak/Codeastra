@@ -16,18 +16,37 @@ import { useState } from "react";
 import {
   CATEGORIES,
   type AcceptanceCondition,
+  type CapsuleImportPreview,
   type Category,
   type CompiledBriefOutput,
+  type CrossMessageConflict,
+  type DecisionResolution,
+  type NegotiationPackage,
+  type ProjectGraphEdge,
   type RequirementRecord,
   type SourceMessage,
+  type StressConstraintProfile,
+  type TimelineSnapshot,
 } from "../engine/types";
+import { CapsulePanel } from "./CapsulePanel";
 import { ManifestVerifierModal } from "./ManifestVerifierModal";
+import { PerspectiveTranslatorPanel } from "./PerspectiveTranslatorPanel";
 import { StatusStamp, type StampKind } from "./StatusStamp";
 
 interface BriefTabProps {
   sources: SourceMessage[];
   snapshotVersion: number;
+  uiMode: "guided" | "expert";
+  engineMode: "hybrid" | "offline_fallback";
   records: RequirementRecord[];
+  resolutions: Record<string, DecisionResolution>;
+  conflicts: CrossMessageConflict[];
+  userEdges: ProjectGraphEdge[];
+  isBriefManuallyEdited: boolean;
+  timeline: TimelineSnapshot[];
+  dismissedAssumptionIds: string[];
+  negotiationPackages: NegotiationPackage[];
+  stressConstraints: StressConstraintProfile;
   compiled: CompiledBriefOutput;
   editedBriefText: string;
   onChangeEditedBriefText: (val: string) => void;
@@ -45,6 +64,8 @@ interface BriefTabProps {
   onRemoveRequirement: (id: string) => void;
   lastDeletedRecord: RequirementRecord | null;
   onUndoDelete: () => void;
+  onImportCapsule: (preview: CapsuleImportPreview, stashCurrentFirst: boolean) => void;
+  onNotify: (message: string) => void;
   onCopyText: (text: string, label: string) => void;
 }
 
@@ -58,7 +79,17 @@ function stampFor(r: RequirementRecord): StampKind {
 export function BriefTab({
   sources,
   snapshotVersion,
+  uiMode,
+  engineMode,
   records,
+  resolutions,
+  conflicts,
+  userEdges,
+  isBriefManuallyEdited,
+  timeline,
+  dismissedAssumptionIds,
+  negotiationPackages,
+  stressConstraints,
   compiled,
   editedBriefText,
   onChangeEditedBriefText,
@@ -76,6 +107,8 @@ export function BriefTab({
   onRemoveRequirement,
   lastDeletedRecord,
   onUndoDelete,
+  onImportCapsule,
+  onNotify,
   onCopyText,
 }: BriefTabProps) {
   const [editorMode, setEditorMode] = useState<"edit" | "preview">("edit");
@@ -439,6 +472,13 @@ export function BriefTab({
         </div>
       </div>
 
+      {/* Stakeholder Perspective Translator (5 Role Views) */}
+      <PerspectiveTranslatorPanel
+        records={records}
+        acceptanceConditions={acceptanceConditions}
+        onCopyText={onCopyText}
+      />
+
       {/* Proof-Carrying Brief & Manifest Integrity Verifier */}
       <ManifestVerifierModal
         sources={sources}
@@ -446,6 +486,29 @@ export function BriefTab({
         acceptanceConditions={acceptanceConditions}
         snapshotVersion={snapshotVersion}
         onCopyText={onCopyText}
+      />
+
+      {/* Portable Project Handover Capsule */}
+      <CapsulePanel
+        mode="full"
+        projectHasActiveData={records.length > 0}
+        uiMode={uiMode}
+        engineMode={engineMode}
+        sources={sources}
+        records={records}
+        resolutions={resolutions}
+        conflicts={conflicts}
+        acceptanceConditions={acceptanceConditions}
+        completedChecklistIds={completedChecklistIds}
+        userEdges={userEdges}
+        editedBriefText={editedBriefText}
+        isBriefManuallyEdited={isBriefManuallyEdited}
+        timeline={timeline}
+        dismissedAssumptionIds={dismissedAssumptionIds}
+        negotiationPackages={negotiationPackages}
+        stressConstraints={stressConstraints}
+        onImportCapsule={onImportCapsule}
+        onNotify={onNotify}
       />
     </div>
   );

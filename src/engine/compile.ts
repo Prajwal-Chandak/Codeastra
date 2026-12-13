@@ -111,8 +111,9 @@ export function compileBrief(
         : r.source_quote
         ? ` _(Quote: "${r.source_quote}")_`
         : "";
+      const condPart = r.condition_text ? ` _(Scope/Condition: ${r.condition_text})_` : "";
       const tagPart = r.tags?.length ? ` [${r.tags.join(", ")}]` : "";
-      lines.push(`- **${r.statement}**${quoteStr}${tagPart}`);
+      lines.push(`- **${r.statement}**${quoteStr}${condPart}${tagPart}`);
     }
   }
 
@@ -123,7 +124,8 @@ export function compileBrief(
   } else {
     for (const r of confirmedExcluded) {
       const quotePart = r.source_quote ? ` _(Quote: "${r.source_quote}")_` : "";
-      lines.push(`- **Excluded:** ${r.statement}${quotePart}`);
+      const condPart = r.condition_text ? ` _(Scope/Condition: ${r.condition_text})_` : "";
+      lines.push(`- **Excluded:** ${r.statement}${quotePart}${condPart}`);
     }
   }
 
@@ -140,9 +142,10 @@ export function compileBrief(
           : r.stale_evidence
           ? " _(Original quote invalidated after edit)_"
           : "";
+      const condPart = r.condition_text ? ` _(Condition: ${r.condition_text})_` : "";
       const flagPart = r.flags?.length ? ` [${r.flags.join(", ")}]` : "";
       const notePart = compilerNote ? ` (${compilerNote})` : "";
-      lines.push(`- [To be confirmed] ${r.statement}${quotePart}${flagPart}${notePart}`);
+      lines.push(`- [To be confirmed] ${r.statement}${quotePart}${condPart}${flagPart}${notePart}`);
     }
   }
 

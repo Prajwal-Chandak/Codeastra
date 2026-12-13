@@ -73,6 +73,11 @@ export function EvidencePassportPanel({
             "{record.source_quote}"
           </div>
         )}
+        {record.condition_text && (
+          <div className="pt-1 border-t font-mono-code text-[11px]" style={{ borderColor: "var(--rule)", color: "var(--amber)" }}>
+            Condition / Scope: {record.condition_text}
+          </div>
+        )}
         {record.reply_quote && (
           <div className="pt-1 border-t font-mono-code" style={{ borderColor: "var(--rule)", color: "var(--teal)" }}>
             Follow-up ({record.reply_source_id}): "{record.reply_quote}"

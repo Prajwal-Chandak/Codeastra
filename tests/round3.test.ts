@@ -12,11 +12,14 @@ import {
   canonicalStringify,
   verifyEvidenceManifest,
 } from "../src/engine/manifest.ts";
+import { compileBrief } from "../src/engine/compile.ts";
 import { buildProjectDependencyGraph } from "../src/engine/projectGraph.ts";
 import { rankQuestions } from "../src/engine/rank.ts";
 import { computeReadiness } from "../src/engine/readiness.ts";
 import { attemptEvidenceRecovery, getClauseAround, segmentClauses } from "../src/engine/recovery.ts";
+import { analyzeNegationScope, decomposePropositions } from "../src/engine/semantics.ts";
 import { migrateWorkspaceSnapshot } from "../src/engine/schema.ts";
+import { handleExtract } from "../src/server/extract.ts";
 import {
   createTimelineSnapshot,
   diffTimelineSnapshots,
@@ -728,5 +731,306 @@ describe("Round 3 Phase 3 — Counterfactual Clarification Optimiser", () => {
       "src_reply_1"
     );
     expect(saasConflicts.some((c) => /analytics dashboard/i.test(c.replyQuote))).toBe(true);
+  });
+});
+
+describe("Generalized Localized Negation Scope, Conditionals, Double Negation & Exceptions", () => {
+  it("handles college email login conditional + separate account conditional exclusion without false negation quarantine", () => {
+    const text =
+      "Students should not need separate accounts if they can sign in using their existing college email.";
+
+    // 1. Offline extractor splits propositions cleanly
+    const fb = extractFallback(text);
+    const fbGate = runGates(fb.records, text);
+    expect(fbGate.quarantined).toHaveLength(0);
+
+    const emailFb = fbGate.accepted.find((r) => /college email/i.test(r.source_quote ?? ""));
+    const sepAcctFb = fbGate.accepted.find((r) => /separate accounts/i.test(r.source_quote ?? ""));
+    expect(emailFb).toBeDefined();
+    expect(emailFb?.polarity).toBe("required");
+    expect(emailFb?.status).toBe("unclear"); // conditional, NEVER unconditionally confirmed
+    expect(emailFb?.flags).toContain("CONDITIONAL");
+    expect(emailFb?.condition_text).toBeTruthy();
+
+    expect(sepAcctFb).toBeDefined();
+    expect(sepAcctFb?.polarity).toBe("excluded");
+    expect(sepAcctFb?.status).toBe("unclear");
+    expect(sepAcctFb?.flags).toContain("CONDITIONAL_EXCLUSION");
+
+    // 2. Simulated Gemini sub-clause AND over-broad whole-sentence positive claim both pass safely as conditional_requirement
+    const geminiCandidates: RequirementRecord[] = [
+      {
+        id: "gem_sep",
+        category: "features",
+        statement: "Students do not need separate accounts if college email sign-in works",
+        status: "confirmed",
+        polarity: "excluded",
+        source_quote: "Students should not need separate accounts",
+        offsets: null,
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "yes",
+      },
+      {
+        id: "gem_email_sub",
+        category: "features",
+        statement: "College email authentication / sign-in",
+        status: "confirmed",
+        polarity: "required",
+        source_quote: "sign in using their existing college email",
+        offsets: null,
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "yes",
+      },
+      {
+        id: "gem_email_full_sent",
+        category: "features",
+        statement: "Sign in using existing college email",
+        status: "confirmed",
+        polarity: "required",
+        source_quote: text, // over-broad quote covering negated matrix clause too
+        offsets: null,
+        dependencies: [],
+        provenance: "client_quote",
+        supports_claim: "yes",
+      },
+    ];
+    const onlineGate = runGates(geminiCandidates, text);
+    expect(onlineGate.quarantined).toHaveLength(0);
+    expect(onlineGate.contradictions).toHaveLength(0);
+
+    const subEmail = onlineGate.accepted.find((r) => r.id === "gem_email_sub")!;
+    expect(subEmail.polarity).toBe("required");
+    expect(subEmail.status).toBe("unclear");
+    expect(subEmail.flags).toContain("CONDITIONAL");
+
+    const recoveredEmail = onlineGate.accepted.find((r) => r.id === "gem_email_full_sent")!;
+    expect(recoveredEmail.verification_method).toBe("evidence_recovery");
+    expect(recoveredEmail.recovery_note).toBe("proposition_scoped");
+    expect(recoveredEmail.source_quote).toBe("if they can sign in using their existing college email");
+    expect(recoveredEmail.status).toBe("unclear");
+
+    // Compile preserves conditional status and keeps it out of unconditional Confirmed Required list
+    const compiled = compileBrief(text, onlineGate.accepted, []);
+    expect(compiled.briefText).toContain("[To be confirmed]");
+    expect(compiled.briefText).not.toMatch(/## 1\. Confirmed Requirements[^\n]*\n- \*\*College email authentication/);
+  });
+
+  it("adversarial check: falsely requiring negated separate accounts is STILL quarantined", () => {
+    const text =
+      "Students should not need separate accounts if they can sign in using their existing college email.";
+    const malicious: RequirementRecord = {
+      id: "adv_sep",
+      category: "features",
+      statement: "Require students to register separate accounts",
+      status: "confirmed",
+      polarity: "required",
+      source_quote: "Students should not need separate accounts",
+      offsets: null,
+      dependencies: [],
+      provenance: "client_quote",
+      supports_claim: "yes",
+    };
+    const res = runGates([malicious], text);
+    expect(res.accepted).toHaveLength(0);
+    expect(res.quarantined).toHaveLength(1);
+    expect(res.quarantined[0].reason).toContain("negation mismatch");
+  });
+
+  it("handles passwords vs biometric authentication conditional cleanly", () => {
+    const text = "Users do not need passwords if biometric authentication is available.";
+    const fb = extractFallback(text);
+    const gate = runGates(fb.records, text);
+
+    expect(gate.quarantined).toHaveLength(0);
+    expect(gate.contradictions).toHaveLength(0);
+    const bio = gate.accepted.find((r) => /biometric/i.test(r.source_quote ?? ""));
+    const pw = gate.accepted.find((r) => /passwords/i.test(r.source_quote ?? ""));
+    expect(bio).toBeDefined();
+    expect(bio?.polarity).toBe("required");
+    expect(bio?.status).toBe("unclear");
+    expect(bio?.flags).toContain("CONDITIONAL");
+    expect(pw?.polarity).toBe("excluded");
+    expect(pw?.flags).toContain("CONDITIONAL_EXCLUSION");
+  });
+
+  it("handles ₹500 order threshold delivery fee waiver cleanly without quarantining condition", () => {
+    const text = "Customers should not pay delivery charges if their order exceeds ₹500.";
+    const fb = extractFallback(text);
+    const gate = runGates(fb.records, text);
+
+    expect(gate.quarantined).toHaveLength(0);
+    const orderCond = gate.accepted.find((r) => /exceeds ₹500/i.test(r.source_quote ?? ""));
+    const delivExcl = gate.accepted.find((r) => /delivery charges/i.test(r.source_quote ?? ""));
+    expect(orderCond).toBeDefined();
+    expect(orderCond?.polarity).toBe("required");
+    expect(orderCond?.status).toBe("unclear");
+    expect(orderCond?.flags).toContain("CONDITIONAL");
+    expect(delivExcl?.polarity).toBe("excluded");
+    expect(delivExcl?.status).toBe("unclear");
+    expect(delivExcl?.condition_text).toMatch(/₹500/);
+  });
+
+  it("handles exception-gated authorization and preserves actor bindings ('Administrators cannot delete records unless authorised by the owner')", () => {
+    const text = "Administrators cannot delete records unless authorised by the owner.";
+    const fb = extractFallback(text);
+    const gate = runGates(fb.records, text);
+
+    expect(gate.quarantined).toHaveLength(0);
+    const authException = gate.accepted.find((r) => /authorised by the owner/i.test(r.source_quote ?? ""));
+    const deleteGate = gate.accepted.find((r) => /delete records/i.test(r.source_quote ?? ""));
+    expect(authException).toBeDefined();
+    expect(authException?.polarity).toBe("required");
+    expect(authException?.status).toBe("unclear");
+    expect(authException?.flags).toContain("EXCEPTION_CONDITION");
+    expect(deleteGate?.polarity).toBe("excluded");
+    expect(deleteGate?.flags).toContain("EXCEPTION_GATED");
+
+    // Actor role swap attack must still be quarantined
+    const badActor = runGates(
+      [
+        {
+          id: "bad_actor",
+          category: "features",
+          statement: "Students must authorise deleting records",
+          status: "confirmed",
+          polarity: "required",
+          source_quote: "unless authorised by the owner",
+          offsets: null,
+          dependencies: [],
+          provenance: "client_quote",
+          supports_claim: "yes",
+        },
+      ],
+      text
+    );
+    expect(badActor.quarantined).toHaveLength(1);
+    expect(badActor.quarantined[0].reason).toBe("actor binding mismatch");
+  });
+
+  it("handles digital verification vs physical ID cards across leading & trailing conditionals", () => {
+    const trailing = "Students do not need physical ID cards if digital verification is supported.";
+    const leading = "If digital verification is supported, students do not need physical ID cards.";
+
+    for (const txt of [trailing, leading]) {
+      const props = decomposePropositions(txt);
+      expect(props.length).toBe(2);
+      const gate = runGates(extractFallback(txt).records, txt);
+      expect(gate.quarantined).toHaveLength(0);
+      const verif = gate.accepted.find((r) => /digital verification/i.test(r.source_quote ?? ""));
+      const idCard = gate.accepted.find((r) => /physical ID cards/i.test(r.source_quote ?? ""));
+      expect(verif?.polarity).toBe("required");
+      expect(verif?.status).toBe("unclear");
+      expect(verif?.flags).toContain("CONDITIONAL");
+      expect(idCard?.polarity).toBe("excluded");
+      expect(idCard?.flags).toContain("CONDITIONAL_EXCLUSION");
+    }
+  });
+
+  it("separates 'Payments are not required for free events but are mandatory for paid workshops' without contradiction or false negation", () => {
+    const text = "Payments are not required for free events but are mandatory for paid workshops.";
+    const fb = extractFallback(text);
+    const gate = runGates(fb.records, text);
+
+    expect(gate.quarantined).toHaveLength(0);
+    expect(gate.contradictions).toHaveLength(0);
+
+    const freeExcl = gate.accepted.find((r) => /free events/i.test(r.source_quote ?? ""));
+    const paidReq = gate.accepted.find((r) => /paid workshops/i.test(r.source_quote ?? ""));
+    expect(freeExcl).toBeDefined();
+    expect(freeExcl?.polarity).toBe("excluded");
+    expect(paidReq).toBeDefined();
+    expect(paidReq?.polarity).toBe("required");
+    expect(paidReq?.status).toBe("confirmed");
+    expect(paidReq?.statement.toLowerCase()).toContain("payments");
+  });
+
+  it("resolves double negations as mandatory prerequisites/requirements instead of exclusions", () => {
+    const doubleNegs = [
+      "Users cannot submit forms without email verification.",
+      "Do not skip audit logging for transfers.",
+      "Two-factor authentication is not optional for staff.",
+    ];
+    for (const s of doubleNegs) {
+      const analysis = analyzeNegationScope(s);
+      expect(analysis.isDoubleNegation).toBe(true);
+      expect(analysis.effectivePolarity).toBe("required");
+    }
+
+    const txt = "Users cannot submit forms without email verification.";
+    const gate = runGates(extractFallback(txt).records, txt);
+    const req = gate.accepted.find((r) => /email verification/i.test(r.source_quote ?? ""));
+    expect(req).toBeDefined();
+    expect(req?.polarity).toBe("required");
+    expect(req?.flags).toContain("DOUBLE_NEGATION");
+  });
+
+  it("recovers end-to-end when handleExtract Gemini response returns valid schema over multi-proposition negation input", async () => {
+    const input =
+      "Students should not need separate accounts if they can sign in using their existing college email.";
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      records: [
+                        {
+                          id: "r_email",
+                          category: "features",
+                          statement: "Students can sign in using existing college email",
+                          status: "confirmed",
+                          polarity: "required",
+                          source_quote: input,
+                          dependencies: [],
+                          supports_claim: "yes",
+                        },
+                        {
+                          id: "r_sep",
+                          category: "features",
+                          statement: "No separate accounts needed when using college email",
+                          status: "confirmed",
+                          polarity: "excluded",
+                          source_quote: "Students should not need separate accounts",
+                          dependencies: [],
+                          supports_claim: "yes",
+                        },
+                      ],
+                      ambiguity_candidates: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+
+    const apiOut = await handleExtract(
+      { text: input },
+      { GEMINI_API_KEY: "dummy-test-key-for-mock", GEMINI_MODEL: "gemini-2.5-flash" },
+      { clientIp: "10.99.99.1", fetchImpl: mockFetch }
+    );
+    expect(apiOut.status).toBe(200);
+    expect(apiOut.payload.fallback).toBe(false);
+
+    const candidateRecords: RequirementRecord[] = apiOut.payload.data!.records.map((r) => ({
+      ...r,
+      offsets: null,
+      provenance: "client_quote" as const,
+    }));
+    const gated = runGates(candidateRecords, input);
+    expect(gated.quarantined).toHaveLength(0);
+    expect(gated.contradictions).toHaveLength(0);
+    const emailRec = gated.accepted.find((r) => r.id === "r_email")!;
+    expect(emailRec.polarity).toBe("required");
+    expect(emailRec.status).toBe("unclear");
+    expect(emailRec.flags).toContain("CONDITIONAL");
+    expect(emailRec.verification_method).toBe("evidence_recovery");
   });
 });

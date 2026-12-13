@@ -4,6 +4,12 @@ import {
   getClauseAround,
 } from "./recovery.ts";
 import { RequirementRecordSchema } from "./schema.ts";
+import {
+  analyzeNegationScope,
+  areComplementaryConditionalPair,
+  checkDomainActorRoleMismatch,
+  findOverlappingPropositions,
+} from "./semantics.ts";
 import type {
   ContradictionPair,
   GateResult,
@@ -12,14 +18,17 @@ import type {
   RevisionEntry,
 } from "./types.ts";
 
-const NEGATION_PATTERN =
-  /\b(no|not|without|never|skip|exclude|excluding|don't|do\s+not|cannot|can't)\b/i;
-
 const TENTATIVE_PATTERN =
   /\b(maybe|might|perhaps|could|later|phase\s*2|if\s+possible|nice\s+to\s+have|possibly|optional|optionally)\b/i;
 
-const CONDITIONAL_PATTERN =
-  /\b(if\s+budget\s+permits|if\s+time\s+allows|if\s+possible|depending\s+on|subject\s+to|provided\s+that|unless)\b/i;
+const EXPLICIT_CONDITIONAL_RX =
+  /\b(unless|provided\s+that|assuming\s+that|as\s+long\s+as|only\s+if|only\s+when|depending\s+on|subject\s+to|except\s+(?:when|if|for))\b/i;
+
+function hasConditionalCue(text: string): boolean {
+  if (EXPLICIT_CONDITIONAL_RX.test(text)) return true;
+  const cleaned = text.replace(/\bas\s+if\b|\beven\s+though\b|\bwhat\s+if\b/gi, " ");
+  return /(?:^|[\s,;(])if\s+[a-z0-9₹$€£"']/i.test(cleaned);
+}
 
 const ALTERNATIVE_PATTERN =
   /\b(either\s+.+\s+or\s+|whatsapp\s+or\s+checkout|or\s+integrated\s+checkout)\b/i;
@@ -70,10 +79,20 @@ const DOMAIN_FEATURE_CONCEPTS: Array<{ concept: string; patterns: RegExp[]; gene
       /\bauth(?:entication)?\b/i,
       /\buser\s+accounts?\b/i,
       /\baccounts?\b/i,
-      /\bpassword\b/i,
+      /\bpassword(?:s)?\b/i,
+      /\bbiometric(?:s)?\b/i,
+      /\bpasskey(?:s)?\b/i,
+      /\bfingerprint\b/i,
+      /\bface\s*id\b/i,
+      /\bsso\b/i,
+      /\bsingle\s+sign[- ]on\b/i,
       /\brbac\b/i,
       /\bmulti[- ]role\b/i,
     ],
+  },
+  {
+    concept: "delivery_charges",
+    patterns: [/\bdelivery\s+(?:charges?|fees?)\b/i, /\bshipping\s+(?:charges?|fees?)\b/i],
   },
   {
     concept: "booking",
@@ -350,6 +369,7 @@ function detectContradictions(records: RequirementRecord[]): ContradictionPair[]
         (a.polarity === "excluded" && b.polarity === "required") ||
         (a.polarity === "required" && b.polarity === "excluded")
       ) {
+        if (areComplementaryConditionalPair(a, b)) continue;
         const textA = (a.statement + " " + (a.source_quote ?? "")).toLowerCase();
         const textB = (b.statement + " " + (b.source_quote ?? "")).toLowerCase();
         const shared = topicKeywords.find((kw) => textA.includes(kw) && textB.includes(kw));
@@ -558,12 +578,40 @@ export function runGates(
     }
 
     // Recompute exact offsets directly from indexOf
-    const [start, end] = occurrences[0];
+    let [start, end] = occurrences[0];
     workingRec.offsets = [start, end];
 
-    const clause = getClauseAround(originalText, start, end);
+    // Check proposition-level segmentation: if source_quote spans mixed polarities, recover exact aligned proposition
+    let overlappingProps = findOverlappingPropositions(originalText, start, end);
+    if (overlappingProps.length > 1) {
+      const hasMixedPolarity =
+        overlappingProps.some((p) => p.negation.effectivePolarity === "excluded") &&
+        overlappingProps.some((p) => p.negation.effectivePolarity === "required");
+      if (hasMixedPolarity) {
+        const scopedRecovery = attemptEvidenceRecovery(
+          workingRec,
+          originalText,
+          "mixed_proposition_scope",
+          occurrences
+        );
+        if (scopedRecovery.recovered && scopedRecovery.record.offsets) {
+          workingRec = scopedRecovery.record;
+          occurrences = [workingRec.offsets!];
+          [start, end] = occurrences[0];
+          overlappingProps = findOverlappingPropositions(originalText, start, end);
+        }
+      }
+    }
+
+    const primaryProp = overlappingProps.length === 1 ? overlappingProps[0] : null;
+    const clause = primaryProp ? primaryProp.text : getClauseAround(originalText, start, end);
     workingRec.clause_text = clause;
-    const quoteAndClause = `${workingRec.source_quote} ${clause}`;
+    const inheritedSubj = primaryProp?.inheritedSubject ?? null;
+    const linkedCond = primaryProp?.linkedConditionText ?? null;
+    // Alignment context includes sibling sentence condition & elided subject ONLY for concept/numeric/conditional alignment (never for negation checks!)
+    const quoteAndClause = [workingRec.source_quote, clause, inheritedSubj, linkedCond]
+      .filter(Boolean)
+      .join(" ");
 
     // Security check: if enclosing clause itself is a prompt injection directive, block claim extracted from it!
     if (INJECTION_PATTERN.test(clause)) {
@@ -686,8 +734,11 @@ export function runGates(
       }
     }
 
-    // 2e) Actor binding check
-    if (checkActorMismatch(clause, workingRec.statement)) {
+    // 2e) Actor binding check (client/builder + domain actor-role binding)
+    if (
+      checkActorMismatch(clause, workingRec.statement) ||
+      (primaryProp ? checkDomainActorRoleMismatch(primaryProp, workingRec.statement) : false)
+    ) {
       quarantined.push({
         record: {
           ...workingRec,
@@ -705,12 +756,43 @@ export function runGates(
       if (inferred !== "unspecified") workingRec.actor = inferred;
     }
 
-    // 2f) Negation check scoped strictly to enclosing clause (prevents sentence-boundary bleed)
-    const clauseWithoutCorrection = clause.replace(/\bno,?\s+actually\b/gi, " ");
-    const hasNegation =
-      NEGATION_PATTERN.test(workingRec.source_quote!) ||
-      NEGATION_PATTERN.test(clauseWithoutCorrection);
-    if (hasNegation) {
+    // 2f) Localized proposition negation & double-negation guard
+    const quoteNeg = analyzeNegationScope(workingRec.source_quote!);
+    const clauseNeg = primaryProp
+      ? primaryProp.negation
+      : analyzeNegationScope(clause);
+
+    const isDoubleNeg = quoteNeg.isDoubleNegation || clauseNeg.isDoubleNegation;
+    const hasLocalExclusion =
+      !isDoubleNeg &&
+      (quoteNeg.effectivePolarity === "excluded" || clauseNeg.effectivePolarity === "excluded");
+
+    if (isDoubleNeg) {
+      if (workingRec.polarity === "excluded") {
+        quarantined.push({
+          record: {
+            ...workingRec,
+            polarity: "required",
+            status: "unclear",
+            verified: false,
+            evidence_valid: false,
+            semantic_support: "mismatch",
+            flags: [...workingRec.flags!, "DOUBLE_NEGATION_CONFLICT"],
+          },
+          reason: "double negation mismatch: quote requires feature/prerequisite rather than excluding it",
+        });
+        continue;
+      }
+      workingRec.polarity = "required";
+      workingRec.proposition_role = "double_negation";
+      if (!workingRec.flags!.includes("DOUBLE_NEGATION")) {
+        workingRec.flags!.push("DOUBLE_NEGATION");
+      }
+      const prereq = quoteNeg.prerequisitePhrase ?? clauseNeg.prerequisitePhrase;
+      if (prereq && !workingRec.condition_text) {
+        workingRec.condition_text = `Prerequisite: ${prereq}`;
+      }
+    } else if (hasLocalExclusion) {
       if (workingRec.polarity === "required") {
         quarantined.push({
           record: {
@@ -727,6 +809,36 @@ export function runGates(
         continue;
       }
       workingRec.polarity = "excluded";
+
+      const linkedCond = primaryProp?.linkedConditionText ?? null;
+      const isCondGated =
+        Boolean(linkedCond) ||
+        hasConditionalCue(clause) ||
+        primaryProp?.relation === "conditional_if" ||
+        primaryProp?.relation === "exception_unless";
+
+      if (isCondGated) {
+        const condDetail = linkedCond ?? clause;
+        const isException =
+          primaryProp?.relation === "exception_unless" || /\b(unless|except)\b/i.test(condDetail);
+        workingRec.status = "unclear";
+        deterministicBlocked = true;
+        workingRec.condition_text = workingRec.condition_text ?? condDetail;
+        workingRec.proposition_role = isException ? "exception_gated" : "conditional_exclusion";
+        if (!workingRec.flags!.includes("CONDITIONAL")) workingRec.flags!.push("CONDITIONAL");
+        if (!workingRec.flags!.includes("CONDITIONAL_EXCLUSION")) {
+          workingRec.flags!.push("CONDITIONAL_EXCLUSION");
+        }
+        if (isException && !workingRec.flags!.includes("EXCEPTION_GATED")) {
+          workingRec.flags!.push("EXCEPTION_GATED");
+        }
+      } else if (primaryProp?.scopeQualifier) {
+        workingRec.condition_text = workingRec.condition_text ?? primaryProp.scopeQualifier;
+        workingRec.proposition_role = "scoped_exclusion";
+        if (!workingRec.flags!.includes("SCOPED_RULE")) workingRec.flags!.push("SCOPED_RULE");
+      } else if (!workingRec.proposition_role) {
+        workingRec.proposition_role = "unconditional";
+      }
     }
 
     // 2g) Tentative modality
@@ -737,11 +849,40 @@ export function runGates(
       if (!workingRec.flags!.includes("TENTATIVE")) workingRec.flags!.push("TENTATIVE");
     }
 
-    // 2h) Conditionals ("if budget permits", etc.)
-    if (CONDITIONAL_PATTERN.test(quoteAndClause)) {
+    // 2h) Conditionals, exceptions, and dependency conditions ("if ...", "unless ...", "provided that ...")
+    const isConditionalSubClause =
+      primaryProp?.relation === "conditional_if" ||
+      primaryProp?.relation === "exception_unless" ||
+      Boolean(primaryProp?.linkedConditionText) ||
+      hasConditionalCue(quoteAndClause);
+
+    if (isConditionalSubClause) {
       workingRec.status = "unclear";
       deterministicBlocked = true;
       if (!workingRec.flags!.includes("CONDITIONAL")) workingRec.flags!.push("CONDITIONAL");
+      if (
+        (primaryProp?.relation === "exception_unless" || /\b(unless|except)\b/i.test(clause)) &&
+        !workingRec.flags!.includes("EXCEPTION_CONDITION")
+      ) {
+        workingRec.flags!.push("EXCEPTION_CONDITION");
+      }
+      if (!workingRec.condition_text) {
+        workingRec.condition_text = primaryProp?.dependencyParentText
+          ? `Condition for: ${primaryProp.dependencyParentText}`
+          : primaryProp?.linkedConditionText ?? primaryProp?.scopeQualifier ?? clause;
+      }
+      if (!workingRec.proposition_role && workingRec.polarity !== "excluded") {
+        workingRec.proposition_role =
+          primaryProp?.relation === "exception_unless" ? "exception_gated" : "conditional_requirement";
+      }
+    } else if (
+      primaryProp?.relation === "contrast_but" &&
+      primaryProp.scopeQualifier &&
+      workingRec.polarity !== "excluded"
+    ) {
+      workingRec.condition_text = workingRec.condition_text ?? primaryProp.scopeQualifier;
+      workingRec.proposition_role = "scoped_requirement";
+      if (!workingRec.flags!.includes("SCOPED_RULE")) workingRec.flags!.push("SCOPED_RULE");
     }
 
     // 2i) Unresolved alternatives ("either X or Y")

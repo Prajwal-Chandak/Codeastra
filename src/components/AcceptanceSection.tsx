@@ -197,11 +197,13 @@ export function AcceptanceSection({
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     <button
                       type="button"
+                      disabled={Boolean(ac.untestableReason)}
                       onClick={() => onApproveDoD(ac.id)}
-                      className="px-2.5 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 interactive-chip"
+                      title={ac.untestableReason ?? "Approve observable acceptance condition"}
+                      className="px-2.5 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 interactive-chip disabled:opacity-45 disabled:cursor-not-allowed"
                       style={{
-                        borderColor: "var(--teal)",
-                        color: "var(--teal)",
+                        borderColor: ac.untestableReason ? "var(--rule)" : "var(--teal)",
+                        color: ac.untestableReason ? "var(--ink-muted)" : "var(--teal)",
                         backgroundColor: "var(--paper-elevated)",
                       }}
                     >

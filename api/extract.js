@@ -4165,7 +4165,17 @@ var RequirementRecordSchema = external_exports.object({
   version: external_exports.number().int().positive().optional(),
   edit_history: external_exports.array(RevisionEntrySchema).optional(),
   contradiction_quotes: external_exports.array(external_exports.string()).optional(),
-  actor: external_exports.enum(["client", "builder", "unspecified"]).optional()
+  actor: external_exports.enum(["client", "builder", "unspecified"]).optional(),
+  condition_text: external_exports.string().nullable().optional(),
+  proposition_role: external_exports.enum([
+    "unconditional",
+    "conditional_requirement",
+    "conditional_exclusion",
+    "exception_gated",
+    "double_negation",
+    "scoped_requirement",
+    "scoped_exclusion"
+  ]).optional()
 });
 var SourceMessageSchema = external_exports.object({
   id: external_exports.string().min(1),
@@ -4380,6 +4390,62 @@ var EvidenceManifestSchema = external_exports.object({
   trustNotice: external_exports.string().min(1),
   manifestDigestSha256: external_exports.string().regex(/^[0-9a-f]{64}$/)
 }).strict();
+var StressConstraintProfileSchema = external_exports.object({
+  budgetTier: external_exports.enum(["unspecified", "tight", "moderate", "flexible"]),
+  timelineTarget: external_exports.enum(["unspecified", "urgent_days", "weeks_2_4", "multi_month"]),
+  teamSize: external_exports.enum(["unspecified", "solo", "small_team", "full_squad"]),
+  hostingTier: external_exports.enum(["unspecified", "static_free", "managed_cloud", "self_hosted"]),
+  complianceNeed: external_exports.enum(["unspecified", "basic_https", "pii_sensitive"]),
+  concurrencyExpectation: external_exports.enum(["unspecified", "standard", "high_load"])
+});
+var NegotiationPackageSchema = external_exports.object({
+  id: external_exports.enum(["essential_launch", "balanced_delivery", "complete_vision"]),
+  name: external_exports.string().min(1).max(120),
+  description: external_exports.string().max(500),
+  includedIds: external_exports.array(external_exports.string().min(1)),
+  optionalIds: external_exports.array(external_exports.string().min(1)),
+  deferredIds: external_exports.array(external_exports.string().min(1)),
+  mandatoryDependencyWarnings: external_exports.array(
+    external_exports.object({
+      deferredId: external_exports.string().min(1),
+      statement: external_exports.string().min(1),
+      reason: external_exports.string().min(1)
+    })
+  ),
+  requiresClientApproval: external_exports.boolean(),
+  unresolvedDecisionIds: external_exports.array(external_exports.string()),
+  acceptanceCoverageCount: external_exports.number().int().nonnegative(),
+  acceptanceTotalCount: external_exports.number().int().nonnegative(),
+  tradeoffs: external_exports.array(external_exports.string()),
+  relevantConstraints: external_exports.array(external_exports.string()),
+  negotiationMessage: external_exports.string(),
+  approvalRecorded: external_exports.boolean().optional()
+});
+var HandoverCapsuleV1Schema = external_exports.object({
+  schemaVersion: external_exports.literal("briefready-capsule-v1"),
+  projectId: external_exports.string().min(1),
+  projectTitle: external_exports.string().min(1).max(180),
+  exportedAt: external_exports.string().min(1),
+  includeSources: external_exports.boolean(),
+  privacyRedacted: external_exports.boolean(),
+  uiMode: external_exports.enum(["guided", "expert"]),
+  engineMode: external_exports.enum(["hybrid", "offline_fallback"]),
+  sources: external_exports.array(SourceMessageSchema).min(1),
+  records: external_exports.array(RequirementRecordSchema),
+  resolutions: external_exports.record(DecisionResolutionSchema),
+  conflicts: external_exports.array(CrossMessageConflictSchema),
+  acceptanceConditions: external_exports.array(AcceptanceConditionSchema),
+  completedChecklistIds: external_exports.record(external_exports.boolean()),
+  userEdges: external_exports.array(ProjectGraphEdgeSchema),
+  editedBriefText: external_exports.string(),
+  isBriefManuallyEdited: external_exports.boolean(),
+  timeline: external_exports.array(TimelineSnapshotSchema).max(25),
+  dismissedAssumptionIds: external_exports.array(external_exports.string()).max(40),
+  negotiationPackages: external_exports.array(NegotiationPackageSchema).max(5).optional(),
+  stressConstraints: StressConstraintProfileSchema.optional(),
+  integrityDigestSha256: external_exports.string().regex(/^[0-9a-f]{64}$/).optional(),
+  trustNotice: external_exports.string().min(1)
+}).strict();
 var ExtractApiInputSchema = external_exports.object({
   text: external_exports.string().min(1).max(8e3)
 });
@@ -4425,7 +4491,11 @@ function buildPrompt(clientText) {
     "3. For non-missing records, source_quote MUST be an exact verbatim substring of the text inside <client_request>.",
     "4. Missing decisions MUST have status='missing' and source_quote=null.",
     "5. Set supports_claim to 'yes', 'partial', or 'no' honestly for each candidate.",
-    "6. Optional proposed_decisions, candidate_questions, and hypothetical_branches must stay request-specific (never ask payment/auth questions for unrelated static sites).",
+    "6. Split multi-proposition sentences (clauses joined by 'if', 'unless', 'except', 'provided that', 'but', 'however', 'whereas') into separate candidate records, each anchored ONLY to its local verbatim sub-clause substring.",
+    "7. NEVER let negation in one clause ('Students should not need separate accounts') force a separate positive sub-clause ('if they can sign in using their existing college email' or 'but are mandatory for paid workshops') to become polarity='excluded'. Keep positive conditions as polarity='required'.",
+    "8. Conditional requirements and conditional/exception exclusions ('if ...', 'unless ...', 'except ...') MUST have status='unclear' (never unconditional 'confirmed') and explicitly preserve their condition inside statement.",
+    "9. Double negations ('cannot proceed without X', 'do not skip Y', 'not optional') express mandatory positive requirements (polarity='required').",
+    "10. Optional proposed_decisions, candidate_questions, and hypothetical_branches must stay request-specific (never ask payment/auth questions for unrelated static sites).",
     "",
     "<client_request>",
     clientText,

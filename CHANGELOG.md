@@ -1,33 +1,32 @@
-# BriefReady — Changelog (Round 1 → Round 2 → Round 3)
+# BriefReady — Changelog (Round 1 → Round 2 → Round 3 Final)
 
-## Round 3 Final Refinement (`main`)
-- **`src/engine/counterfactual.ts`**: Replaced position-based option assumptions and unconditional `targetCategory === "features"` / fixed ID pruning with validated answer-specific semantic rules, enforced explicit non-resolution (`resolvesTarget: false`) on `Other` and `Not decided`, and implemented an iterative greedy marginal-coverage selection loop that discounts covered decisions and downstream child uncertainty after each pick.
-- **`src/engine/blastRadius.ts` & `src/components/BlastRadiusSection.tsx`**: Eliminated silent depth/graph truncation by tracking `truncated`, `maxDepthApplied`, `truncatedNodeIds`, and `truncatedNodeCount` in `BlastRadiusReport` (and Change Intelligence Markdown reports) plus adding explicit UI truncation notices with `Expand full depth (12 hops)` and `Show all nodes` toggles.
-- **`src/engine/fallback.ts`, `src/engine/contradictions.ts`, `src/engine/recovery.ts`**: Expanded cross-domain negation targets, deliverable nouns (legal/CRM/CMS/intake), and non-restaurant contradiction concepts (`roles_permissions`, `notifications`, `inventory_cms`).
-- **`src/components/GuidedStepperBar.tsx`, `src/components/ClarificationTreeView.tsx`, `src/App.tsx`**: Improved plain-English Guided Mode labels, added an inline bottom step progression footer (`Step 1 of 5` + `Continue to Step N`), blocked ambiguous `"Not sure"`/`"Other"` entries in the DAG resolver, and added 4 regression tests in `tests/round3.test.ts` (total 73/73 passing).
+## Round 3 Final Product Enhancement (Local Verified Release)
 
-## Round 3 Core Build (`1d27d5d` .. `f7b1aec`)
+### Semantic Evidence Firewall Upgrade (`src/engine/semantics.ts`, `recovery.ts`, `gate.ts`, `fallback.ts`, `src/server/extract.ts`)
+- **Localized Proposition & Negation Scope**: Replaced whole-clause negation checks with proposition-level decomposition (`decomposePropositions`, `analyzeNegationScope`) splitting conditional (`if`, `unless`, `provided that`, `except`), contrastive (`but`, `however`, `, actually`, `, instead`), and multi-predicate spans cleanly without cross-clause negation bleed.
+- **Conditionals, Exceptions & Double Negations**: Preserved conditional requirements and conditional exclusions as `unclear` (`CONDITIONAL`, `CONDITIONAL_EXCLUSION`, `EXCEPTION_GATED`, `condition_text`) rather than promoting conditionals to confirmed scope or misclassifying sibling requirements; resolved double negations (`"cannot ... without"`, `"do not skip"`) as positive mandatory prerequisites (`DOUBLE_NEGATION`).
+- **Mixed-Polarity Evidence Recovery & Actor Binding**: Added `mixed_proposition_scope` recovery in `recovery.ts` (narrowing over-broad whole-sentence quotes to verbatim supporting sub-clauses without altering meaning), complementary conditional partition filtering in `detectContradictions`, and domain actor-role binding checks (`checkDomainActorRoleMismatch`).
 
-### Phase 1 — Semantic Evidence Firewall & Proof-Carrying Brief (`1d27d5d`)
-- Added `src/engine/recovery.ts`: clause/contrastive segmentation preventing period negation bleed plus 7-step deterministic evidence recovery (modifier separation, punctuation trimming, unique-context repeated-quote disambiguation).
-- Added `src/engine/contradictions.ts`: cross-message conflict classification (`explicit_replacement`, `conflicting_instruction`, `clarification`, `unresolved_contradiction`) across `src_orig` and `src_reply_N`.
-- Added `src/engine/manifest.ts`: deterministic canonical JSON (`canonicalStringify`) + Web Crypto SHA-256 Proof-Carrying Brief manifest generator and tamper verifier (`briefready-manifest-v1`).
-- Upgraded `src/engine/schema.ts` with `WorkspaceSnapshotSchema` `v3` and `migrateWorkspaceSnapshot` (migrating Round 2 `v2` snapshots cleanly).
+### Phase 1 Audit Fixes (`AUDIT_REPORT.md`)
+- **`src/engine/dod.ts`, `src/components/AcceptanceSection.tsx`, `src/App.tsx`**: Prevented approving untestable Acceptance Conditions (`disabled={Boolean(ac.untestableReason)}`) and downgraded stale/edited DoD entries back to `proposed`.
+- **`src/App.tsx`**: Restored PII redaction tokens (`[EMAIL_N]`, `[PHONE_N]`, `[AMOUNT_N]`) on Gemini `ambiguity_candidates` before source anchoring.
+- **`src/engine/timeline.ts`, `src/App.tsx`**: Preserved and restored cross-message `conflicts` across Scope Time Machine snapshots.
 
-### Phase 2 — Rework Blast Radius & Advanced Scope Time Machine (`692c93b`)
-- Added `src/engine/projectGraph.ts`: heterogeneous project dependency graph (`9` node types, `8` typed edges) distinguishing `source_supported`, `rule_inferred`, and `user_defined` provenance plus 3-color DFS cycle detection.
-- Added `src/engine/blastRadius.ts`: cycle-safe BFS direct/indirect impact calculation, non-mutating `simulateScopeChange` preview, idempotent `applyScopeChange`, and Markdown Change Intelligence Report exporter.
-- Upgraded `src/engine/timeline.ts`: field-level snapshot diffing (`diffTimelineSnapshots`) and non-destructive version restoration (`restoreTimelineSnapshot`).
+### 5 New Product Innovations & Unified Studio Integration
+- **Scope Stress Test (`src/engine/stressTest.ts`, `src/components/StressTestSection.tsx`)**: Interactive 6-dimension compatibility matrix (*Budget, Deadline, Team, Hosting, Security/Privacy, Performance*) with requirement-anchored conflict findings and live constraint toggles without fabricating prices or durations.
+- **Requirement Mutation Laboratory (`src/engine/mutationLab.ts`, `src/components/MutationLabSection.tsx`)**: Non-mutating 11-operator mutation analyzer identifying `Contradicted`, `Allowed`, and `Undetermined` cases plus Acceptance Condition coverage gaps with 1-click proposed DoD guard checks.
+- **Scope Negotiation Studio (`src/engine/negotiation.ts`, `src/components/NegotiationSection.tsx`)**: Dependency-aware **Essential Launch**, **Balanced Delivery**, and **Complete Vision** packages with live rename message sync and client-approval warnings when deferring mandatory/linked requirements.
+- **Client–Developer Perspective Translator (`src/engine/translator.ts`, `src/components/PerspectiveTranslatorPanel.tsx`)**: 5 stakeholder views (*Client, Developer, Designer, Tester/QA, Project Manager*) integrated in `Final Brief` sharing stable requirement IDs and exclusion provenance.
+- **Project Handover Capsule (`src/engine/capsule.ts`, `src/components/CapsulePanel.tsx`)**: SHA-256-verified `.capsule.json` export (with download + Copy JSON preview + privacy-redaction toggle) and safe Screen 0 / Final Brief import with overwrite backup (`Save Backup & Open Imported`), secret scanning, size ceiling, and legacy `v2/v3` migration.
+- **Purpose-Grouped Expert Navigation (`src/App.tsx`, `CommandPalette.tsx`, `GuidedStepperBar.tsx`)**: Organized the 11 Expert tabs cleanly into `Understand`, `Validate`, `Clarify`, `Plan`, and `Deliver` while keeping Guided Mode concise (5 steps).
 
-### Phase 3 — Counterfactual Clarification Optimiser (`587f1ef`)
-- Added `src/engine/counterfactual.ts`: branch-aware lookahead simulation (`A / B / Not decided / Other`) over bounded depth with uniform heuristic priors, calculating downstream activated/pruned decisions without modifying scope.
-- Integrated counterfactual ranking into `src/engine/auction.ts`.
+---
 
-### Phase 4 & 5 — Dual-Mode Intelligence Studio, Visualisations & QA (`9846fcf`+)
-- Added **Guided Mode** (5-step flow + dynamic Next Best Action pill) alongside **Expert Mode** sharing unified state.
-- Built `EvidencePassportPanel.tsx`, `ConflictResolutionPanel.tsx`, `ManifestVerifierModal.tsx`, `BlastRadiusSection.tsx` (SVG graph + simulator), `TimeMachineDiffPanel.tsx`, `ClarificationTreeView.tsx`, and `GuidedStepperBar.tsx`.
-- Lazy-loaded secondary workspaces (`OverviewSection`, `BlastRadiusSection`, `ScopeLabTab`, `BreakMePanel`).
-- Verified 69/69 Vitest tests, 52/52 benchmark, 12/12 unseen domain script, Phase 3 hostile/security QA, and Desktop + Mobile Browser E2E.
+## Round 3 Core Build & First Refinement (`1d27d5d` .. `521fb61`)
+
+- **Proof-Carrying Brief & Semantic Evidence Firewall**: Added `src/engine/recovery.ts`, `contradictions.ts`, `manifest.ts`, `EvidencePassportPanel.tsx`, `ConflictResolutionPanel.tsx`, and `ManifestVerifierModal.tsx`.
+- **Rework Blast Radius & Advanced Scope Time Machine**: Added `src/engine/projectGraph.ts`, `blastRadius.ts` (explicit depth/node truncation metadata + toggles), `BlastRadiusSection.tsx`, and field-level `diffTimelineSnapshots` / `restoreTimelineSnapshot`.
+- **Counterfactual Clarification Optimiser**: Added `src/engine/counterfactual.ts` (semantic branch evaluation, `Other`/`Not decided` non-resolution guard, iterative greedy marginal selection), `ClarificationTreeView.tsx`, and Guided/Expert mode unification (`v2 -> v3` snapshot migration).
 
 ---
 
