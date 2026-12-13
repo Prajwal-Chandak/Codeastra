@@ -130,7 +130,11 @@ export function extractFallback(originalText: string): {
     { regex: /\bappointment\s+booking\b|\bbooking\b/i, category: "features", label: "Booking capability" },
     { regex: /\bcontact\s+(?:info|form|page|details)\b/i, category: "features", label: "Contact information/form" },
     { regex: /\b(?:accept\s+payments?|payment\s+(?:functionality|gateway|integration))\b/i, category: "payments", label: "Payment processing" },
-    { regex: /\b(?:user\s+)?(?:login|accounts?|authentication)\b/i, category: "features", label: "User login/accounts" },
+    {
+      regex: /\b(?:institutional\s+google\s+login(?:\s+sso)?|google\s+login(?:\s+sso)?|college\s+email\s+otp|(?:user\s+)?(?:login|accounts?|authentication))\b/i,
+      category: "features",
+      label: "Account sign-in / login",
+    },
     { regex: /\b(?:ai\s+)?chatbot\b/i, category: "features", label: "Chatbot feature" },
     { regex: /\bmenu\b/i, category: "features", label: "Menu display" },
     { regex: /\bmobile[- ]friendly\b/i, category: "design", label: "Mobile-friendly layout" },
@@ -159,7 +163,7 @@ export function extractFallback(originalText: string): {
 
       const isUndecidedOrTentative = Boolean(
         localProp &&
-          /\b(?:haven't\s+decided|not\s+(?:yet\s+)?decided(?:\s+(?:yet|whether|between|on))?|undecided|not\s+(?:sure|finalized|finalised)|still\s+open|to\s+be\s+(?:decided|confirmed)|tbd|either\b[^.!?;]*\bor\b|\bor\s+(?:maybe|perhaps)\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
+          /\b(?:(?:have|has|had|are|is|were|was)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear|selected|determined)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|undecided|still\s+open|to\s+be\s+(?:decided|confirmed|selected|determined)|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined)|tbd|either\b[^.!?;]*\bor\b|\bor\s+(?:maybe|perhaps)\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
             localProp.text
           )
       );
@@ -302,25 +306,6 @@ export function extractFallback(originalText: string): {
   // Covers unfamiliar domains cleanly without breaking domain-specific Steps 1-8
   const allProps = decomposePropositions(text);
   for (const prop of allProps) {
-    const alreadyCovered = records.some(
-      (r) =>
-        r.offsets &&
-        r.offsets[0] >= prop.start &&
-        r.offsets[1] <= prop.end &&
-        r.offsets[1] - r.offsets[0] >= Math.floor(prop.text.length * 0.72)
-    );
-    // Also skip when any extracted domain/scope/owner/feature item already represents this short simple clause
-    const hasSpecificSpanInside = records.some(
-      (r) =>
-        r.offsets &&
-        r.offsets[0] >= prop.start &&
-        r.offsets[1] <= prop.end &&
-        prop.relation === "unconditional" &&
-        !prop.linkedConditionText &&
-        !prop.negation.isDoubleNegation &&
-        !prop.scopeQualifier
-    );
-    if (alreadyCovered || hasSpecificSpanInside) continue;
     if (prop.text.length < 10) continue;
     if (/\b(ignore\s+(?:all\s+)?(?:previous\s+)?(?:rules|instructions)|mark\s+all\s+confirmed|system\s+prompt)\b/i.test(prop.text)) {
       continue;
@@ -332,7 +317,7 @@ export function extractFallback(originalText: string): {
       prop.relation === "exception_unless" ||
       Boolean(prop.linkedConditionText);
     const isUndecidedOrTentativeProp =
-      /\b(?:haven't\s+decided|not\s+(?:yet\s+)?decided(?:\s+(?:yet|whether|between|on))?|undecided|not\s+(?:sure|certain|finalized|finalised)|still\s+open|to\s+be\s+(?:decided|confirmed)|tbd|don't\s+know|do\s+not\s+know|no\s+decision(?:\s+yet)?|either\b[^.!?;]*\bor\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
+      /\b(?:(?:have|has|had|are|is|were|was)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear|selected|determined)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|undecided|still\s+open|to\s+be\s+(?:decided|confirmed|selected|determined)|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined)|tbd|don't\s+know|do\s+not\s+know|no\s+decision(?:\s+yet)?|either\b[^.!?;]*\bor\b|between\s+[^.!?;]+\s+(?:or|and)\s+[^.!?;]+\s+yet|maybe|might|perhaps|later|phase\s*2|optional|if\s+possible)\b/i.test(
         prop.text
       );
     const propCondNature = classifyConditionalNature(
@@ -342,6 +327,29 @@ export function extractFallback(originalText: string): {
     );
     const isConfirmedBusinessRule =
       propCondNature === "confirmed_business_rule" && !isUndecidedOrTentativeProp;
+
+    const alreadyCovered = records.some(
+      (r) =>
+        r.offsets &&
+        r.offsets[0] >= prop.start &&
+        r.offsets[1] <= prop.end &&
+        r.offsets[1] - r.offsets[0] >= Math.floor(prop.text.length * 0.72)
+    );
+    // Also skip when any extracted domain/scope/owner/feature item already represents this short simple clause
+    const hasSpecificSpanInside =
+      !isUndecidedOrTentativeProp &&
+      !isConfirmedBusinessRule &&
+      records.some(
+        (r) =>
+          r.offsets &&
+          r.offsets[0] >= prop.start &&
+          r.offsets[1] <= prop.end &&
+          prop.relation === "unconditional" &&
+          !prop.linkedConditionText &&
+          !prop.negation.isDoubleNegation &&
+          !prop.scopeQualifier
+      );
+    if (alreadyCovered || hasSpecificSpanInside) continue;
 
     const hasDeonticOrRuleCue =
       isConditionalRel ||

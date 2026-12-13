@@ -13,6 +13,7 @@ import {
   verifyEvidenceManifest,
 } from "../src/engine/manifest.ts";
 import { compileBrief } from "../src/engine/compile.ts";
+import { compileAcceptanceConditions } from "../src/engine/dod.ts";
 import { buildProjectDependencyGraph } from "../src/engine/projectGraph.ts";
 import { rankQuestions } from "../src/engine/rank.ts";
 import { computeReadiness } from "../src/engine/readiness.ts";
@@ -1224,5 +1225,113 @@ describe("Generalized Localized Negation Scope, Conditionals, Double Negation & 
     expect(geminiAuth?.status).toBe("unclear");
     expect(geminiPay?.status).toBe("unclear");
     expect(geminiHost?.status).toBe("unclear");
+  });
+
+  it("classifies passive/unselected indecision statements as unclear decisions rather than exclusions", async () => {
+    const samples = [
+      "Refund policies and payment gateway preferences have not been decided.",
+      "Target analytics vendor has not been selected.",
+      "Deployment region has not yet been finalised.",
+      "Grading rubric is not yet determined.",
+    ];
+
+    for (const s of samples) {
+      const fb = extractFallback(s);
+      const gated = runGates(fb.records, s);
+      expect(gated.quarantined).toHaveLength(0);
+      expect(gated.accepted.some((r) => r.polarity === "excluded")).toBe(false);
+      expect(gated.accepted.some((r) => r.status === "unclear" && r.polarity === "required")).toBe(true);
+
+      // Even if an upstream model mistakenly tags it excluded without explicit negation, Gate 2i prevents false NOT WANTED
+      const forcedExcluded = runGates(
+        [
+          {
+            id: "bad_excl",
+            category: "payments",
+            statement: s,
+            status: "confirmed",
+            polarity: "excluded",
+            source_quote: s,
+            offsets: null,
+            dependencies: [],
+            provenance: "client_quote",
+            supports_claim: "yes",
+          },
+        ],
+        s
+      );
+      const rec = forcedExcluded.accepted.find((r) => r.id === "bad_excl");
+      expect(rec).toBeDefined();
+      expect(rec?.polarity).toBe("required");
+      expect(rec?.status).toBe("unclear");
+      expect(rec?.flags).toContain("ALTERNATIVE");
+    }
+
+    // Genuine exclusion must STILL classify as excluded
+    const genuineExcl = "Refunds are not needed for workshop tickets.";
+    const exclGate = runGates(extractFallback(genuineExcl).records, genuineExcl);
+    expect(exclGate.accepted.some((r) => r.polarity === "excluded" && r.status === "confirmed")).toBe(true);
+  });
+
+  it("generates domain-aware clarifications without brochure/ecommerce boilerplate and skips already-answered topics", () => {
+    const campusFull =
+      "Build CampusConnect, a student event and workshop portal. " +
+      "Students who attend at least 75% of sessions receive a completion certificate. " +
+      "Refund policies and payment gateway preferences have not been decided. " +
+      "Students sign in via institutional Google login SSO for workshop access.";
+    const fb = extractFallback(campusFull);
+    const gate = runGates(fb.records, campusFull);
+    const graph = buildDefaultProjectGraph(gate.accepted, campusFull);
+    const ranked = rankQuestions(graph, new Set());
+    const allPrompts = [...ranked.active, ...ranked.suppressed].map((q) => `${q.prompt} ${q.options.join(" ")}`).join("\n");
+
+    expect(allPrompts).not.toMatch(/WhatsApp|guest checkout|order history|SEO basics|Cash on delivery|1-page overview site/i);
+    expect(allPrompts.toLowerCase()).toContain("refund");
+    // Auth is already confirmed via institutional Google login SSO -> D3_AUTH resolved & Q6_AUTH not re-asked
+    expect(graph.nodes.get("D3_AUTH")?.resolved).toBe(true);
+    expect([...ranked.active, ...ranked.suppressed].some((q) => q.id === "Q6_AUTH")).toBe(false);
+
+    // Verify generalization to unrelated healthcare & logistics domains
+    const logisticsText =
+      "Build a fleet dispatch and shipment tracking platform for drivers and dispatchers.";
+    const logGraph = buildDefaultProjectGraph(
+      runGates(extractFallback(logisticsText).records, logisticsText).accepted,
+      logisticsText
+    );
+    const logQ = logGraph.questions.find((q) => q.id === "Q1_FLOW");
+    expect(logQ?.prompt.toLowerCase()).toContain("shipment");
+    expect(logGraph.questions.find((q) => q.id === "Q6_AUTH")?.prompt.toLowerCase()).toContain("dispatcher");
+
+    const clinicText =
+      "Build a clinic intake portal where patients request appointments with doctors.";
+    const clinicGraph = buildDefaultProjectGraph(
+      runGates(extractFallback(clinicText).records, clinicText).accepted,
+      clinicText
+    );
+    expect(clinicGraph.questions.find((q) => q.id === "Q1_FLOW")?.prompt.toLowerCase()).toContain("patient");
+  });
+
+  it("generates observable requirement-specific Acceptance Criteria with positive & negative boundary conditions", () => {
+    const reqText =
+      "Students who attend at least 75% of sessions receive a completion certificate. " +
+      "Administrators cannot delete records unless authorised by the owner.";
+    const fb = extractFallback(reqText);
+    const gated = runGates(fb.records, reqText);
+    const acs = compileAcceptanceConditions(gated.accepted);
+
+    const certPos = acs.find((c) => c.given.includes("at least 75%") && c.status === "proposed");
+    const certNeg = acs.find(
+      (c) => c.id.endsWith("_boundary") && (c.given.includes("74%") || c.then.toLowerCase().includes("ineligible"))
+    );
+    expect(certPos).toBeDefined();
+    expect(certPos?.then.toLowerCase()).toContain("completion certificate");
+    expect(certNeg).toBeDefined();
+    expect(certNeg?.status).toBe("proposed");
+
+    const rbacPos = acs.find((c) => c.given.toLowerCase().includes("approval") && c.then.toLowerCase().includes("permits"));
+    const rbacNeg = acs.find((c) => c.given.toLowerCase().includes("lacks required approval") && c.then.toLowerCase().includes("blocks"));
+    expect(rbacPos).toBeDefined();
+    expect(rbacNeg).toBeDefined();
+    expect(rbacNeg?.status).toBe("proposed");
   });
 });

@@ -1511,6 +1511,18 @@ export default function App() {
     { id: "brief", group: "Deliver", label: "Final Brief", key: "7", Icon: FileText },
   ];
 
+  const selectStudioSection = (sec: typeof activeSection) => {
+    setActiveSection(sec);
+    setMobilePane("workspace");
+    if (sec === "brief") {
+      setShowLeftSource(false);
+      setShowRightInspector(false);
+    } else {
+      setShowLeftSource(true);
+      setShowRightInspector(uiMode === "expert");
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       {/* Global aria-live Toast */}
@@ -1962,7 +1974,7 @@ export default function App() {
                       <button
                         key={id}
                         type="button"
-                        onClick={() => setActiveSection(id)}
+                        onClick={() => selectStudioSection(id)}
                         className="shrink-0 px-2.5 py-1 rounded border text-[11px] font-medium"
                         style={{
                           backgroundColor: active ? "var(--teal-soft)" : "var(--paper-bg)",
@@ -2033,7 +2045,7 @@ export default function App() {
                             <button
                               key={id}
                               type="button"
-                              onClick={() => setActiveSection(id)}
+                              onClick={() => selectStudioSection(id)}
                               title={key ? `${label} (${key})` : label}
                               className="w-full px-2.5 py-1.5 rounded text-xs font-medium flex items-center justify-between gap-2 transition-colors"
                               style={{
@@ -2103,14 +2115,25 @@ export default function App() {
                       <span className="text-[10px] font-mono-code uppercase tracking-wider" style={{ color: "var(--ink-muted)" }}>
                         Source Panel
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setWideSourcePane((w) => !w)}
-                        className="text-[10px] font-mono-code hover:underline"
-                        style={{ color: "var(--ink-muted)" }}
-                      >
-                        {wideSourcePane ? "Narrow" : "Widen"}
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setWideSourcePane((w) => !w)}
+                          className="text-[10px] font-mono-code hover:underline"
+                          style={{ color: "var(--ink-muted)" }}
+                        >
+                          {wideSourcePane ? "Narrow" : "Widen"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowLeftSource(false)}
+                          className="text-[10px] font-mono-code hover:underline"
+                          style={{ color: "var(--ink-muted)" }}
+                          aria-label="Collapse Source panel"
+                        >
+                          Hide
+                        </button>
+                      </div>
                     </div>
                     <PaperDocumentPane
                       sources={sources}
@@ -2416,6 +2439,8 @@ export default function App() {
                       acceptanceConditions={displayAcceptance}
                       focusMode={focusMode}
                       onToggleFocusMode={() => setFocusMode((f) => !f)}
+                      showSourcePanel={showLeftSource}
+                      onToggleSourcePanel={() => setShowLeftSource((v) => !v)}
                       readOnly={isReadOnlySnapshot}
                       onOpenAcceptanceSection={() => setActiveSection("acceptance")}
                       onUpdateRecordStatement={handleEditRecord}
@@ -2454,7 +2479,7 @@ export default function App() {
                               {prevStep && (
                                 <button
                                   type="button"
-                                  onClick={() => setActiveSection(prevStep.primarySection)}
+                                  onClick={() => selectStudioSection(prevStep.primarySection)}
                                   className="px-2.5 py-1.5 rounded border text-xs flex items-center gap-1 interactive-chip"
                                   style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
                                 >

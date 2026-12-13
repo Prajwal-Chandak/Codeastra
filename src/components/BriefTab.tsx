@@ -56,8 +56,11 @@ interface BriefTabProps {
   completedChecklistIds: Record<string, boolean>;
   onToggleChecklistItem: (id: string) => void;
   acceptanceConditions: AcceptanceCondition[];
+  acceptedFocus?: boolean;
   focusMode: boolean;
   onToggleFocusMode: () => void;
+  showSourcePanel?: boolean;
+  onToggleSourcePanel?: () => void;
   readOnly: boolean;
   onOpenAcceptanceSection: () => void;
   onUpdateRecordStatement: (id: string, statement: string) => void;
@@ -101,6 +104,8 @@ export function BriefTab({
   acceptanceConditions,
   focusMode,
   onToggleFocusMode,
+  showSourcePanel,
+  onToggleSourcePanel,
   readOnly,
   onOpenAcceptanceSection,
   onUpdateRecordStatement,
@@ -132,7 +137,11 @@ export function BriefTab({
   };
 
   return (
-    <div className={`space-y-4 animate-fade-up ${focusMode ? "max-w-3xl mx-auto" : ""}`}>
+    <div
+      className={`space-y-4 animate-fade-up ${
+        focusMode || editorMode === "preview" ? "max-w-5xl mx-auto" : ""
+      }`}
+    >
       {/* Compact Notion-Style Export & Mode Toolbar */}
       <div className="no-print studio-panel p-3 flex flex-wrap items-center gap-2">
         <button
@@ -163,6 +172,20 @@ export function BriefTab({
         </button>
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {onToggleSourcePanel && !focusMode && (
+            <button
+              type="button"
+              onClick={onToggleSourcePanel}
+              className="hidden lg:inline-flex px-2.5 py-1.5 rounded text-xs font-medium border items-center gap-1 interactive-chip"
+              style={{
+                borderColor: showSourcePanel ? "var(--teal)" : "var(--rule)",
+                color: showSourcePanel ? "var(--teal)" : "var(--ink-secondary)",
+                backgroundColor: showSourcePanel ? "var(--teal-soft)" : "transparent",
+              }}
+            >
+              <span>{showSourcePanel ? "Hide Original Message" : "Compare Original Message"}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleFocusMode}

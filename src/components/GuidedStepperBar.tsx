@@ -140,11 +140,11 @@ export function GuidedStepperBar({
 
   return (
     <div
-      className="no-print border-b px-3 sm:px-5 py-3 space-y-2.5"
+      className="no-print sm:sticky sm:top-[49px] z-20 border-b px-3 sm:px-5 py-2 space-y-2 backdrop-blur-sm"
       style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule)" }}
       aria-label="Guided 6-stage project preparation flow"
     >
-      <div className="max-w-[1600px] mx-auto space-y-2.5">
+      <div className="max-w-[1600px] mx-auto space-y-1.5">
         {/* Optional Non-Blocking First-Time Tour Banner */}
         {showTourPrompt && (
           <div

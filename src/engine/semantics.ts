@@ -39,7 +39,7 @@ export interface SemanticProposition {
 }
 
 const FALSE_NEGATION_IDIOM_RX =
-  /\b(?:no,?\s+actually|not\s+only|nothing\s+more\s+than|no\s+problem|(?:have|has|had|are|is)?\s*not\s+(?:yet\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear)|haven't\s+(?:yet\s+)?(?:decided|finalized|finalised|confirmed|chosen)|don't\s+know|do\s+not\s+know|no\s+decision(?:\s+yet)?|not\s+yet\s+known)\b/gi;
+  /\b(?:no,?\s+actually|not\s+only|nothing\s+more\s+than|no\s+problem|(?:have|has|had|are|is|were|was)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear|selected|determined|picked|agreed|resolved)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|confirmed|chosen|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|confirmed|chosen|selected|determined)|aren't\s+(?:yet\s+)?(?:decided|finalized|finalised|selected|determined)|isn't\s+(?:yet\s+)?(?:decided|finalized|finalised|selected|determined)|don't\s+know|do\s+not\s+know|no\s+decision(?:\s+yet)?|not\s+yet\s+known|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined|confirmed))\b/gi;
 
 const NEGATION_TOKEN_RX =
   /\b(?:do\s+not|don't|do\s+n't|does\s+not|doesn't|did\s+not|didn't|should\s+not|shouldn't|cannot|can't|can\s+not|must\s+not|mustn't|need\s+not|needn't|will\s+not|won't|would\s+not|wouldn't|is\s+not|isn't|are\s+not|aren't|not|never|neither|nor|no|without|skip|exclude|excluding|omit|disable|exempt\s+from|free\s+of|waived?)\b/gi;
@@ -332,7 +332,7 @@ export function decomposePropositions(text: string): SemanticProposition[] {
   const allProps: SemanticProposition[] = [];
 
   const splitJunctionRx =
-    /(?:,\s*|\s+)(?=(?:but|however|although|though|yet|whereas|nevertheless|unless|except\s+(?:when|if|for)|provided\s+that|assuming\s+that|as\s+long\s+as|only\s+if|only\s+when|whenever|depending\s+on|subject\s+to|if)\b)|,\s+(?=(?:actually|instead)\b)|,\s+(?=and\s+(?:(?:[a-z]+\s+)?(?:do\s+not|don't|cannot|can't|should\s+not|must\s+not|are\s+not|is\s+not|must|should|add|require|need|include|support))\b)|\s+(?=and\s+(?:add|require|include|enable|support)\b)/gi;
+    /(?:,\s*|\s+)(?=(?:but|however|although|though|whereas|nevertheless|unless|except\s+(?:when|if|for)|provided\s+that|assuming\s+that|as\s+long\s+as|only\s+if|only\s+when|whenever|depending\s+on|subject\s+to|if)\b)|,\s+(?=(?:yet|actually|instead)\b)|,\s+(?=and\s+(?:(?:[a-z]+\s+)?(?:do\s+not|don't|cannot|can't|should\s+not|must\s+not|are\s+not|is\s+not|must|should|add|require|need|include|support))\b)|\s+(?=and\s+(?:add|require|include|enable|support)\b)/gi;
 
   sentences.forEach((sent, sentenceIndex) => {
     const rawText = sent.text;
@@ -643,7 +643,7 @@ export type ConditionalClassification =
   | "uncertain_conditional";
 
 const UNCERTAIN_CONTINGENCY_RX =
-  /\b(?:if\s+(?:budget|time|resources?|scope|funding|team)\s+(?:permits?|allows?|works?)|if\s+possible|if\s+feasible|if\s+needed|if\s+requested|depending\s+on|subject\s+to|pending\s+(?:approval|review|confirmation)|maybe|might|perhaps|could|possibly|optional|optionally|later|phase\s*2|nice\s+to\s+have|not\s+(?:yet\s+)?(?:decided|finalized|finalised|confirmed|sure)|haven't\s+decided|undecided|tbd|to\s+be\s+(?:decided|confirmed))\b/i;
+  /\b(?:if\s+(?:budget|time|resources?|scope|funding|team)\s+(?:permits?|allows?|works?)|if\s+possible|if\s+feasible|if\s+needed|if\s+requested|depending\s+on|subject\s+to|pending\s+(?:approval|review|confirmation|decision|selection)|maybe|might|perhaps|could|possibly|optional|optionally|later|phase\s*2|nice\s+to\s+have|(?:have|has|had|are|is)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|sure|certain|finalized|finalised|confirmed|chosen|settled|clear|selected|determined)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|undecided|tbd|to\s+be\s+(?:decided|confirmed|selected|determined)|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined))\b/i;
 
 const CAPABILITY_HEDGE_RX =
   /\bif\s+(?:(?:they|we|users?|students?|customers?)\s+can\b|[^\n.!?;]*\b(?:is\s+available|are\s+available|is\s+supported|are\s+supported|is\s+approved|works\s+with)\b)/i;

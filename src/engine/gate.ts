@@ -32,7 +32,7 @@ function hasConditionalCue(text: string): boolean {
 }
 
 const ALTERNATIVE_PATTERN =
-  /\b(either\s+.+\s+or\s+|not\s+(?:yet\s+)?decided(?:\s+(?:yet|whether|between|on))?|haven't\s+decided|undecided|not\s+sure\s+whether|not\s+(?:finalized|finalised)|still\s+open|to\s+be\s+(?:decided|confirmed)|tbd|whatsapp\s+or\s+checkout|or\s+integrated\s+checkout)\b/i;
+  /\b(either\s+.+\s+or\s+|(?:have|has|had|are|is|were|was)?\s*not\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined|chosen|confirmed|settled|agreed|resolved)|haven't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|hasn't\s+(?:yet\s+)?(?:been\s+)?(?:decided|finalized|finalised|selected|determined)|undecided|not\s+sure\s+whether|still\s+open|to\s+be\s+(?:decided|confirmed|selected|determined)|yet\s+to\s+be\s+(?:decided|finalized|finalised|selected|determined)|tbd|whatsapp\s+or\s+checkout|or\s+integrated\s+checkout)\b/i;
 
 const RELATIVE_DATE_PATTERN =
   /\b(next\s+month|next\s+week|this\s+week|this\s+month|tomorrow|friday|monday|tuesday|wednesday|thursday|saturday|sunday|asap|quickly|soon|urgently?)\b/i;
@@ -939,11 +939,15 @@ export function runGates(
       }
     }
 
-    // 2i) Unresolved alternatives ("either X or Y")
+    // 2i) Unresolved alternatives & undecided/unselected options ("either X or Y", "have not been decided")
     if (ALTERNATIVE_PATTERN.test(quoteAndClause)) {
       workingRec.status = "unclear";
       deterministicBlocked = true;
       if (!workingRec.flags!.includes("ALTERNATIVE")) workingRec.flags!.push("ALTERNATIVE");
+      if (workingRec.polarity === "excluded" && !quoteNeg.hasNegation) {
+        workingRec.polarity = "required";
+        workingRec.semantic_support = "partial";
+      }
     }
 
     // 2j) Relative dates & vague pace ("ASAP" never creates a confirmed deadline)

@@ -197,31 +197,158 @@ export function buildDefaultProjectGraph(
   const hasConfirmedOwner = hasConfirmedCategory("content_owner");
   const hasConfirmedDesign = hasConfirmedCategory("design");
   const hasConfirmedDoD = hasConfirmedCategory("definition_of_done");
-  const hasExcludedPayments = records.some(
-    (r) => r.category === "payments" && r.polarity === "excluded" && r.status === "confirmed"
-  );
-  const hasExcludedLogin = records.some(
-    (r) => r.polarity === "excluded" && r.status === "confirmed" && /login|account|auth/i.test(r.statement)
-  );
 
-  // Domain-relevance detection: do NOT ask payment or auth questions for unrelated simple projects
+  const hasUnclearPayments = records.some(
+    (r) =>
+      r.category === "payments" &&
+      (r.status !== "confirmed" || r.flags?.includes("ALTERNATIVE") || r.flags?.includes("CONTRADICTION"))
+  );
+  const hasExcludedPayments =
+    records.some(
+      (r) =>
+        r.category === "payments" &&
+        r.polarity === "excluded" &&
+        r.status === "confirmed" &&
+        !r.condition_text
+    ) && !hasUnclearPayments;
+
+  const hasUnclearAuth = records.some(
+    (r) =>
+      /\b(login|account|auth|sign\s*in|otp|sso|oauth|password|college\s+email)\b/i.test(
+        `${r.statement} ${r.source_quote ?? ""}`
+      ) &&
+      (r.status !== "confirmed" || r.flags?.includes("ALTERNATIVE") || r.flags?.includes("CONTRADICTION"))
+  );
+  const hasConfirmedAuth =
+    records.some(
+      (r) =>
+        r.status === "confirmed" &&
+        !r.stale_evidence &&
+        !r.flags?.includes("CONTRADICTION") &&
+        /\b(login|account|auth|sign\s*in|otp|sso|oauth|college\s+email)\b/i.test(
+          `${r.statement} ${r.source_quote ?? ""}`
+        )
+    ) && !hasUnclearAuth;
+  const hasExcludedLogin =
+    records.some(
+      (r) =>
+        r.polarity === "excluded" &&
+        r.status === "confirmed" &&
+        !r.condition_text &&
+        /login|account|auth/i.test(r.statement)
+    ) && !hasUnclearAuth;
+
+  // Domain archetype inference from request text + verified records (generalized, zero single-app hardcoding)
+  const sanitizedStatements = records
+    .map((r) =>
+      `${r.statement.replace(/^core\s+product\s+deliverable:\s*/i, "")} ${r.source_quote ?? ""}`.toLowerCase()
+    )
+    .join(" ");
+  const combinedSignals = `${lower} ${sanitizedStatements}`.trim();
+
+  const isEducationPortal =
+    /\b(student|campus|college|university|workshop|session|certificate|attendance|cohort|enrollment|enrolment|course|lms|academic|club)\b/i.test(
+      combinedSignals
+    );
+  const isHealthcare =
+    /\b(clinic|patient|doctor|medical|telehealth|dental|diagnostic|therapy|prescription|appointment)\b/i.test(
+      combinedSignals
+    );
+  const isLogistics =
+    /\b(shipment|tracking|fleet|warehouse|dispatch|consignment|route|courier|driver|freight)\b/i.test(
+      combinedSignals
+    );
+  const isEcommerce =
+    /\b(e-?commerce|ecommerce|online\s+store|retail\s+store|shopping\s+cart|product\s+catalog(?:ue)?|sku|inventory|shipping)\b/i.test(
+      combinedSignals
+    ) ||
+    (!isEducationPortal &&
+      !isHealthcare &&
+      !isLogistics &&
+      /\b(store|shop|cart|catalog(?:ue)?)\b/i.test(combinedSignals));
+  const isRestaurant =
+    /\b(restaurant|cafe|menu|food|table|dish|catering|kitchen|online\s+ordering)\b/i.test(
+      combinedSignals
+    );
+  const isDashboard =
+    /\b(dashboard|analytics|reporting|kpi|crm|erp|admin\s+panel)\b/i.test(combinedSignals);
+
+  const isInteractivePlatform =
+    isEducationPortal ||
+    isHealthcare ||
+    isLogistics ||
+    isEcommerce ||
+    isDashboard ||
+    /\b(portal|platform|web\s*app|mobile\s*app|system|workflow)\b/i.test(combinedSignals);
+
   const mentionsOrderingOrCommerce =
-    /\b(order|ordering|store|e-?commerce|shop|cart|checkout|menu|booking|appointment)\b/i.test(lower) ||
-    records.some((r) => /order|store|cart|checkout|booking|appointment/i.test(r.statement));
+    /\b(order|ordering|store|e-?commerce|shop|cart|checkout|menu|booking|appointment)\b/i.test(
+      combinedSignals
+    );
 
   const paymentsRelevant =
     mentionsOrderingOrCommerce ||
-    /\b(payment|payments|gateway|stripe|razorpay|upi|checkout|pay|billing|subscription|fee)\b/i.test(
-      lower
+    /\b(payment|payments|gateway|stripe|razorpay|upi|checkout|pay|billing|subscription|fee|refund|workshop|ticket)\b/i.test(
+      combinedSignals
     ) ||
     records.some((r) => r.category === "payments");
 
   const authRelevant =
     mentionsOrderingOrCommerce ||
-    /\b(login|account|accounts|auth|authentication|portal|dashboard|role|member|admin)\b/i.test(
-      lower
+    isInteractivePlatform ||
+    /\b(login|account|accounts|auth|authentication|portal|dashboard|role|member|admin|student|patient|otp|sso)\b/i.test(
+      combinedSignals
     ) ||
-    records.some((r) => /login|account|auth|dashboard|portal/i.test(r.statement));
+    records.some((r) => /login|account|auth|dashboard|portal|otp|sso/i.test(r.statement));
+
+  const confirmedBusinessRules = records.filter(
+    (r) =>
+      r.status === "confirmed" &&
+      r.flags?.includes("BUSINESS_RULE") &&
+      !r.stale_evidence
+  );
+  const unclearAuthSnippet = records.find(
+    (r) =>
+      r.status !== "confirmed" &&
+      /\b(login|auth|otp|google|sso|college\s+email|account|password)\b/i.test(
+        `${r.statement} ${r.source_quote ?? ""}`
+      )
+  );
+  const unclearPaySnippet = records.find(
+    (r) =>
+      (r.category === "payments" || /\b(upi|card|gateway|refund|payment|fee)\b/i.test(`${r.statement} ${r.source_quote ?? ""}`)) &&
+      r.status !== "confirmed"
+  );
+  const unclearHostingSnippet = records.find(
+    (r) =>
+      r.status !== "confirmed" &&
+      /\b(hosting|domain|deploy|server|cloud|content|copy|photo)\b/i.test(
+        `${r.statement} ${r.source_quote ?? ""}`
+      )
+  );
+  const hasRefundMention = /\brefund/i.test(combinedSignals);
+  const hasGatewayMention = /\b(gateway|upi|card|stripe|razorpay|payment\s+method)\b/i.test(
+    combinedSignals
+  );
+
+  // Extract explicit roles present in text/records so questions reference real project actors
+  const rawActorMatches =
+    combinedSignals.match(
+      /\b(students?|organisers?|organizers?|faculty|patients?|doctors?|customers?|drivers?|dispatchers?|admins?|administrators?|instructors?|staff|members?)\b/gi
+    ) ?? [];
+  const detectedActors = Array.from(
+    new Set(
+      rawActorMatches.map((a) => {
+        const w = a.toLowerCase();
+        if (w === "faculty" || w === "staff") return w;
+        if (w.startsWith("admin")) return "admins";
+        if (w.startsWith("organis") || w.startsWith("organiz")) return "organisers";
+        return w.endsWith("s") ? w : `${w}s`;
+      })
+    )
+  ).slice(0, 3);
+  const actorSummary =
+    detectedActors.length > 0 ? detectedActors.join(", ") : "primary users and admins";
 
   const applyRes = (id: string, defaultResolved: boolean): Partial<DecisionNode> => {
     const rec = resMap[id];
@@ -236,13 +363,36 @@ export function buildDefaultProjectGraph(
     return { resolved: defaultResolved };
   };
 
-  const flowLabel = /\b(booking|appointment)\b/i.test(lower)
+  const flowLabel = isEducationPortal
+    ? "Event Registration & Rule Workflow"
+    : isHealthcare
+    ? "Appointment & Intake Workflow"
+    : isLogistics
+    ? "Shipment Tracking & Dispatch Workflow"
+    : /\b(booking|appointment)\b/i.test(lower)
     ? "Appointment Booking Workflow Mode"
-    : /\b(order|ordering|store|e-?commerce|shop)\b/i.test(lower)
+    : isEcommerce || isRestaurant
     ? "Primary Ordering & Checkout Workflow"
-    : /\b(dashboard|analytics|reporting)\b/i.test(lower)
+    : isDashboard
     ? "Dashboard Data & Role Interactivity"
     : "Primary Functional Workflow";
+
+  const hasConfirmedWorkflowDetails =
+    records.some(
+      (r) =>
+        r.status === "confirmed" &&
+        !r.stale_evidence &&
+        /\b(portal|workflow|registration|attendance|certificate|dispatch|tracking|dashboard)\b/i.test(
+          r.statement
+        )
+    ) &&
+    !records.some(
+      (r) =>
+        r.category === "features" &&
+        r.status !== "confirmed" &&
+        r.flags?.includes("ALTERNATIVE")
+    ) &&
+    !mentionsOrderingOrCommerce;
 
   const nodes: DecisionNode[] = [
     {
@@ -251,7 +401,7 @@ export function buildDefaultProjectGraph(
       category: "features",
       importance: 5,
       parents: [],
-      resolved: false,
+      resolved: hasConfirmedWorkflowDetails && confirmedBusinessRules.length > 0 && !isInteractivePlatform ? true : false,
       supportingCategories: ["features"],
       ...applyRes("D1_FLOW", false),
     },
@@ -267,7 +417,7 @@ export function buildDefaultProjectGraph(
     },
     {
       id: "D4_PAGES",
-      label: "Exact Page Count & Sections",
+      label: isInteractivePlatform ? "Core Portal Views & Modules" : "Exact Page Count & Sections",
       category: "scope_pages",
       importance: 4,
       parents: [],
@@ -277,7 +427,7 @@ export function buildDefaultProjectGraph(
     },
     {
       id: "D6_CONTENT",
-      label: "Content, Media & Hosting Ownership",
+      label: "Content, Hosting & Ops Ownership",
       category: "content_owner",
       importance: 4,
       parents: [],
@@ -287,7 +437,7 @@ export function buildDefaultProjectGraph(
     },
     {
       id: "D7_DESIGN",
-      label: "Visual Style & Reference Sites",
+      label: isInteractivePlatform ? "UI Direction & Component Style" : "Visual Style & Reference Sites",
       category: "design",
       importance: 3,
       parents: [],
@@ -297,7 +447,10 @@ export function buildDefaultProjectGraph(
     },
     {
       id: "D8_DOD",
-      label: "Definition of Done & Handover Criteria",
+      label:
+        confirmedBusinessRules.length > 0
+          ? "Rule Verification & Launch Acceptance Criteria"
+          : "Definition of Done & Handover Criteria",
       category: "definition_of_done",
       importance: 3,
       parents: ["D5_LAUNCH"],
@@ -307,11 +460,13 @@ export function buildDefaultProjectGraph(
     },
   ];
 
-  // Only include payment/auth decision nodes if domain-relevant (prevents irrelevant checkout/auth questions)
+  // Only include payment/auth decision nodes if domain-relevant
   if (paymentsRelevant) {
     nodes.push({
       id: "D2_PAYMENTS",
-      label: "Payment Gateway & Checkout Rules",
+      label: hasRefundMention
+        ? "Payment Gateway & Refund Policy Rules"
+        : "Payment Gateway & Pricing Rules",
       category: "payments",
       importance: 4,
       parents: ["D1_FLOW"],
@@ -324,21 +479,143 @@ export function buildDefaultProjectGraph(
   if (authRelevant) {
     nodes.push({
       id: "D3_AUTH",
-      label: "User Accounts / Login Scope",
+      label: "User Roles & Sign-In Method",
       category: "features",
       importance: 3,
       parents: ["D1_FLOW"],
-      resolved: hasExcludedLogin,
+      resolved: hasConfirmedAuth || hasExcludedLogin,
       supportingCategories: ["features"],
-      ...applyRes("D3_AUTH", hasExcludedLogin),
+      ...applyRes("D3_AUTH", hasConfirmedAuth || hasExcludedLogin),
     });
   }
 
-  const flowPrompt = /\b(booking|appointment)\b/i.test(lower)
-    ? "How should appointments work: (A) Request form / calendar link or (B) Live slot locking & reminders?"
-    : /\b(order|ordering|store|e-?commerce|shop)\b/i.test(lower)
-    ? "How should customer requests/orders be handled: (A) WhatsApp/Email form or (B) Full cart & online checkout?"
-    : "Which core interactive scope fits v1: (A) Simple static info + enquiry form or (B) Custom interactive workflow?";
+  // Domain-adapted Q1_FLOW prompt & options (zero brochure/WhatsApp leakage onto non-brochure apps)
+  const flowConfig = isEducationPortal
+    ? {
+        prompt: `For ${actorSummary}, how should registrations, attendance tracking${confirmedBusinessRules.length > 0 ? " (supporting your confirmed rules)" : ""}, and workflows run in v1?`,
+        options: [
+          "(A) Simple registration form + coordinator CSV attendance upload",
+          "(B) Automated check-in workflow + real-time rule evaluation",
+          "Other",
+          "Not sure",
+        ],
+      }
+    : isHealthcare
+    ? {
+        prompt: "How should patient appointments and intake records work in v1?",
+        options: [
+          "(A) Structured appointment enquiry form + manual clinic confirmation",
+          "(B) Live practitioner calendar slot locking + automated reminders",
+          "Other",
+          "Not sure",
+        ],
+      }
+    : isLogistics
+    ? {
+        prompt: "How should shipment status updates and dispatch tracking operate in v1?",
+        options: [
+          "(A) Manual milestone status entry + public tracking lookup",
+          "(B) Automated carrier/driver sync + real-time route alerts",
+          "Other",
+          "Not sure",
+        ],
+      }
+    : isDashboard
+    ? {
+        prompt: "What level of interactivity should the dashboard support for users in v1?",
+        options: [
+          "(A) Read-only metrics view with date filters & CSV export",
+          "(B) Multi-role interactive workflow with approvals & drilldowns",
+          "Other",
+          "Not sure",
+        ],
+      }
+    : isRestaurant || isEcommerce
+    ? {
+        prompt:
+          /\b(booking|appointment)\b/i.test(lower) && !isEcommerce
+            ? "How should bookings work: (A) Enquiry form / calendar request or (B) Live slot locking & reminders?"
+            : "How should customer requests and orders be handled: (A) Enquiry/WhatsApp form or (B) Full cart & online checkout?",
+        options: [
+          "(A) Lightweight enquiry form / manual confirmation",
+          "(B) Full interactive cart & automated checkout",
+          "Other",
+          "Not sure",
+        ],
+      }
+    : {
+        prompt: "Which core scope fits v1: (A) Focused informational pages + enquiry form or (B) Custom interactive workflow?",
+        options: [
+          "(A) Focused informational pages + enquiry form",
+          "(B) Custom interactive workflow",
+          "Other",
+          "Not sure",
+        ],
+      };
+
+  const pagesConfig = isInteractivePlatform
+    ? {
+        prompt: `Which core portal views and role screens (${actorSummary}) must ship in v1?`,
+        options: [
+          "(A) Core listing, detail & registration view",
+          "(B) Separate user dashboard + organiser/admin portal",
+          "(C) Full multi-module portal (6+ views)",
+        ],
+      }
+    : {
+        prompt: "How many pages are needed in v1, and what exact sections belong on each?",
+        options: [
+          "(A) 1-page overview site",
+          "(B) 3–5 core pages",
+          "(C) 6+ pages / full catalogue",
+        ],
+      };
+
+  const contentConfig = unclearHostingSnippet
+    ? {
+        prompt: `Regarding "${(unclearHostingSnippet.source_quote ?? unclearHostingSnippet.statement).slice(0, 95)}", who owns hosting/infrastructure, domain access, and initial content?`,
+        options: [
+          "(A) Organisation manages hosting & domain",
+          "(B) Client supplies copy; builder configures cloud hosting",
+          "(C) Managed platform hosting TBD",
+        ],
+      }
+    : {
+        prompt: "Who will provide copy, media assets, domain, and hosting credentials before launch?",
+        options: [
+          "(A) Client provides all assets & hosting",
+          "(B) Client sends copy; builder sets up hosting",
+          "(C) Builder drafts content & provisions hosting",
+        ],
+      };
+
+  const dodConfig =
+    confirmedBusinessRules.length > 0
+      ? {
+          prompt: `Beyond verifying your confirmed rules (${confirmedBusinessRules
+            .map((r) => r.condition_text ?? r.statement)
+            .slice(0, 2)
+            .join("; ")}), what sign-off checks define release completion?`,
+          options: [
+            "(A) Rule boundary tests + responsive UI + staging sign-off",
+            "(B) Full role UAT walkthrough + source handover",
+          ],
+        }
+      : isInteractivePlatform
+      ? {
+          prompt: "What launch checks define completion (role permissions, responsive views, staging sign-off, handover docs)?",
+          options: [
+            "(A) Staging walkthrough + critical flow QA + deployment",
+            "(B) Source repository + deployment + 2 revision rounds",
+          ],
+        }
+      : {
+          prompt: "What defines completion at handover (mobile breakpoints, launch checklist, staging sign-off, revision rounds)?",
+          options: [
+            "(A) Live deployment + 2 revision rounds",
+            "(B) Source repo + staging sign-off",
+          ],
+        };
 
   const q1Relevance: Record<string, number> = { D1_FLOW: 1.0 };
   if (paymentsRelevant) q1Relevance.D2_PAYMENTS = 0.5;
@@ -347,79 +624,117 @@ export function buildDefaultProjectGraph(
   const questions: QuestionTemplate[] = [
     {
       id: "Q1_FLOW",
-      prompt: flowPrompt,
-      options: [
-        "(A) Lightweight form / WhatsApp handoff",
-        "(B) Full interactive workflow / checkout",
-        "Other",
-        "Not sure",
-      ],
+      prompt: flowConfig.prompt,
+      options: flowConfig.options,
       relevance: q1Relevance,
       effort: 1.0,
       targetCategory: "features",
     },
     {
       id: "Q2_LAUNCH",
-      prompt: "What exact calendar launch date are you targeting, and are intermediate review milestones needed?",
-      options: ["(A) Within 1 week (date TBD)", "(B) 2–3 weeks (date TBD)", "(C) Specific calendar date"],
+      prompt: "What exact target launch date and pre-release review milestones are needed?",
+      options: [
+        "(A) Within 2 weeks (exact date TBD)",
+        "(B) Next month with staging check-in",
+        "(C) Fixed milestone schedule",
+      ],
       relevance: { D5_LAUNCH: 1.0 },
       effort: 1.0,
       targetCategory: "timeline",
     },
     {
       id: "Q3_PAGES",
-      prompt: "How many pages/screens are needed in v1, and what are their exact titles?",
-      options: ["(A) 1-page landing site", "(B) 3–5 core pages", "(C) 6+ pages / catalogue"],
+      prompt: pagesConfig.prompt,
+      options: pagesConfig.options,
       relevance: { D4_PAGES: 1.0 },
       effort: 1.2,
       targetCategory: "scope_pages",
     },
     {
       id: "Q4_CONTENT",
-      prompt: "Who will provide the copy, photos/logo, domain, and hosting credentials before launch?",
-      options: [
-        "(A) Client provides all assets",
-        "(B) Client sends copy; builder sets up hosting",
-        "(C) Builder drafts copy too",
-      ],
+      prompt: contentConfig.prompt,
+      options: contentConfig.options,
       relevance: { D6_CONTENT: 1.0 },
       effort: 1.25,
       targetCategory: "content_owner",
     },
     {
       id: "Q7_DESIGN",
-      prompt: "Can you share 1–2 reference websites or brand colours showing what 'modern/clean' means to you?",
-      options: ["(A) Share 2 reference links", "(B) Minimal clean palette", "(C) Match existing brand"],
+      prompt: isInteractivePlatform
+        ? "Do you have brand colours, accessibility guidelines, or reference portals for the interface style?"
+        : "Can you share 1–2 reference sites or brand colours showing your visual style?",
+      options: [
+        "(A) Share brand kit / reference links",
+        "(B) Clean minimal UI tokens",
+        "(C) Match existing organisation branding",
+      ],
       relevance: { D7_DESIGN: 1.0 },
       effort: 1.3,
       targetCategory: "design",
     },
     {
       id: "Q8_DOD",
-      prompt: "What defines completion at handover (mobile breakpoints, SEO basics, staging sign-off, revision rounds)?",
-      options: ["(A) Live deployment + 2 revision rounds", "(B) Source repo + live hosting"],
+      prompt: dodConfig.prompt,
+      options: dodConfig.options,
       relevance: { D8_DOD: 1.0 },
       effort: 1.5,
       targetCategory: "definition_of_done",
     },
   ];
 
-  if (paymentsRelevant) {
+  if (paymentsRelevant && !hasExcludedPayments) {
+    const payScopeHint = unclearPaySnippet
+      ? ` (addressing "${(unclearPaySnippet.source_quote ?? unclearPaySnippet.statement).slice(0, 85)}")`
+      : "";
+    const payPrompt =
+      hasRefundMention && !hasGatewayMention
+        ? `What refund and cancellation policy applies${payScopeHint}?`
+        : hasRefundMention
+        ? `Which payment gateway/methods (e.g. UPI vs cards) and refund/cancellation policy apply${payScopeHint}?`
+        : `Which payment methods/gateway and fee rules are required${payScopeHint}?`;
+
+    const payOptions = isEcommerce || isRestaurant
+      ? ["(A) UPI / Card online gateway", "(B) Cash on delivery / offline settlement", "(C) Payment not needed"]
+      : ["(A) UPI / Card payment gateway (organiser refund approval)", "(B) Automated gateway checkout + self-serve refund window", "(C) Fee-free / external fee collection"];
+
     questions.push({
       id: "Q5_PAYMENTS",
-      prompt: "Which payment gateway (Stripe/Razorpay/UPI), tax rules, and refund workflow are required?",
-      options: ["(A) UPI / Card gateway", "(B) Cash on delivery / offline", "(C) Not needed"],
+      prompt: payPrompt,
+      options: payOptions,
       relevance: { D2_PAYMENTS: 1.0 },
       effort: 1.8,
       targetCategory: "payments",
     });
   }
 
-  if (authRelevant) {
+  if (authRelevant && !hasConfirmedAuth && !hasExcludedLogin) {
+    const authHint = unclearAuthSnippet
+      ? ` — clarifying "${(unclearAuthSnippet.source_quote ?? unclearAuthSnippet.statement).slice(0, 80)}"`
+      : "";
+    const authPrompt = isEducationPortal
+      ? `Which sign-in method and role permissions should ${actorSummary} use${authHint}?`
+      : isHealthcare
+      ? `How should patients and clinic staff authenticate and separate access roles${authHint}?`
+      : isLogistics
+      ? `Which role accounts (dispatchers, drivers, clients) require authenticated login${authHint}?`
+      : isEcommerce || isRestaurant
+      ? `Can users browse/order as guests, or do they need saved accounts and order history${authHint}?`
+      : `Which authentication method and user roles are needed for portal access${authHint}?`;
+
+    const authOptions = isEducationPortal
+      ? ["(A) College email OTP / domain SSO", "(B) Google OAuth + organiser role accounts"]
+      : isHealthcare
+      ? ["(A) Phone OTP verification + staff role login", "(B) Patient account login + doctor/admin roles"]
+      : isLogistics
+      ? ["(A) Dispatcher login + public tracking code", "(B) Multi-role accounts (admin, driver, client)"]
+      : isEcommerce || isRestaurant
+      ? ["(A) Guest checkout only (no login)", "(B) Customer accounts & saved order history"]
+      : ["(A) Magic link / Email OTP access", "(B) Role-based accounts + OAuth/SSO"];
+
     questions.push({
       id: "Q6_AUTH",
-      prompt: "Do visitors check out as guests, or do they need saved accounts and order history?",
-      options: ["(A) Guest only (no login)", "(B) Customer login & history"],
+      prompt: authPrompt,
+      options: authOptions,
       relevance: { D3_AUTH: 1.0 },
       effort: 1.5,
       targetCategory: "features",

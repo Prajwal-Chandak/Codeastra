@@ -16,10 +16,10 @@ const UNCERTAIN_OPTION_RX =
   /(?:^|\b)(not\s+sure|not\s+decided|unsure|tbd|to\s+be\s+decided|other|custom\s+approach|skip|later)(?:\b|$)/i;
 
 const MANUAL_OR_EXCLUDED_HANDOFF_RX =
-  /\b(whatsapp|email\s+form|enquiry|inquiry|manual|static|1-page|single\s+page|guest\s+only|cash\s+on\s+delivery|offline|not\s+needed|no\s+login|none)\b/i;
+  /\b(whatsapp|email\s+form|enquiry|inquiry|manual|static|1-page|single\s+page|guest\s+only|cash\s+on\s+delivery|offline|not\s+needed|no\s+login|none|csv|public\s+tracking\s+lookup|read-only|fee-free)\b/i;
 
 const AUTOMATED_COMPLEX_OPTION_RX =
-  /\b(full|cart|online\s+checkout|upi|card\s+gateway|stripe|razorpay|live\s+slot|locking|customer\s+login|accounts?|saved\s+history|custom\s+interactive|multi[-\s]*role|real[-\s]*time|sync)\b/i;
+  /\b(full|cart|online\s+checkout|upi|card\s+gateway|payment\s+gateway|stripe|razorpay|live\s+slot|locking|customer\s+login|accounts?|saved\s+history|custom\s+interactive|multi[-\s]*role|real[-\s]*time|automated|check-in|sso|oauth|sync)\b/i;
 
 interface AnswerRuleEvaluation {
   resolvesTarget: boolean;

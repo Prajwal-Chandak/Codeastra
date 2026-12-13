@@ -12,25 +12,25 @@ export const CATEGORY_LABELS: Record<Category, string> = {
 };
 
 const FRIENDLY_DECISION_MAP: Record<string, string> = {
-  D1_FLOW: "How customers order or submit requests",
-  D2_PAGES: "Number of pages and site structure",
-  D3_AUTH: "User accounts & sign-in method",
-  D4_CONTENT: "Who writes text, supplies images & hosts",
-  D5_LAUNCH: "Exact target launch date",
-  D6_DESIGN: "Visual style & brand references",
-  D7_DOD: "What counts as finished & tested",
-  D8_PAYMENTS: "Online payments & checkout rules",
+  D1_FLOW: "Core system & user workflow",
+  D2_PAYMENTS: "Payment gateway & refund rules",
+  D3_AUTH: "User roles & sign-in method",
+  D4_PAGES: "Pages, modules & layout structure",
+  D5_LAUNCH: "Target launch date & milestones",
+  D6_CONTENT: "Content, hosting & operational ownership",
+  D7_DESIGN: "Visual design direction",
+  D8_DOD: "Testing & launch acceptance checks",
 };
 
 const FRIENDLY_QUESTION_MAP: Record<string, string> = {
-  Q1_FLOW: "Core Ordering / Interaction Flow",
+  Q1_FLOW: "Core Workflow Direction",
   Q2_LAUNCH: "Launch Date & Milestones",
-  Q3_PAGES: "Exact Pages Required",
-  Q4_CONTENT: "Content, Media & Hosting Responsibility",
-  Q5_PAYMENTS: "Online Payment Gateway & Rules",
-  Q6_AUTH: "Login & Account Access",
+  Q3_PAGES: "Pages / Portal Screens",
+  Q4_CONTENT: "Content, Media & Hosting Ownership",
+  Q5_PAYMENTS: "Payment Methods & Refund Rules",
+  Q6_AUTH: "Authentication & Role Access",
   Q7_DESIGN: "Visual Design Direction",
-  Q8_DOD: "Testing & Acceptance Criteria",
+  Q8_DOD: "Release & Acceptance Criteria",
 };
 
 export function friendlyCategoryLabel(category: Category): string {
@@ -38,8 +38,8 @@ export function friendlyCategoryLabel(category: Category): string {
 }
 
 export function friendlyDecisionLabel(id: string, fallbackLabel?: string): string {
+  if (fallbackLabel && fallbackLabel.trim().length > 0) return fallbackLabel;
   if (FRIENDLY_DECISION_MAP[id]) return FRIENDLY_DECISION_MAP[id];
-  if (fallbackLabel) return fallbackLabel;
   return id
     .replace(/^[DQ]\d+_/i, "")
     .replace(/_/g, " ")

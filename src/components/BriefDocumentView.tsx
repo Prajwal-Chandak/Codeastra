@@ -112,7 +112,7 @@ export function BriefDocumentView({
 
   return (
     <article
-      className="rounded border p-5 sm:p-7 space-y-6 animate-fade-in"
+      className="rounded border p-5 sm:p-8 space-y-6 animate-fade-in max-w-5xl mx-auto leading-relaxed"
       style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)", color: "var(--ink)" }}
     >
       {/* Document Cover Header */}
@@ -128,7 +128,7 @@ export function BriefDocumentView({
             </h2>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
+          <div className="flex flex-wrap gap-1.5 text-xs font-medium">
             <span className="px-2.5 py-1 rounded border" style={{ borderColor: "var(--teal)", backgroundColor: "var(--teal-soft)", color: "var(--teal)" }}>
               {confirmedRequired.length} Confirmed
             </span>
@@ -140,7 +140,7 @@ export function BriefDocumentView({
             </span>
           </div>
         </div>
-        <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
+        <p className="text-xs sm:text-[13px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
           Prepared directly from verified client statements. Items without clear client backing remain marked for confirmation so assumptions never turn into silent commitments.
         </p>
       </header>
@@ -153,31 +153,31 @@ export function BriefDocumentView({
         </div>
         {confirmedRequired.length === 0 ? (
           <div
-            className="p-3 rounded border text-xs"
+            className="p-3 rounded border text-[13px] leading-relaxed"
             style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)", color: "var(--ink-muted)" }}
           >
             No unconditional requirements have been confirmed yet. Review unclear items below before starting implementation.
           </div>
         ) : (
           <div className="overflow-x-auto rounded border" style={{ borderColor: "var(--rule)" }}>
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full text-left border-collapse text-[13px] leading-relaxed">
               <thead>
                 <tr className="border-b" style={{ backgroundColor: "var(--paper-elevated)", borderColor: "var(--rule)", color: "var(--ink-muted)" }}>
-                  <th className="py-2 px-3 font-semibold">Area</th>
-                  <th className="py-2 px-3 font-semibold">Requirement</th>
-                  <th className="py-2 px-3 font-semibold">Supporting Client Quote</th>
+                  <th className="py-2.5 px-3 font-semibold text-xs">Area</th>
+                  <th className="py-2.5 px-3 font-semibold text-xs">Requirement</th>
+                  <th className="py-2.5 px-3 font-semibold text-xs">Supporting Client Quote</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: "var(--rule)" }}>
                 {confirmedRequired.map((r) => (
                   <tr key={r.id}>
-                    <td className="py-2.5 px-3 align-top font-medium whitespace-nowrap" style={{ color: "var(--teal)" }}>
+                    <td className="py-2.5 px-3 align-top font-medium whitespace-nowrap text-xs" style={{ color: "var(--teal)" }}>
                       {friendlyCategoryLabel(r.category)}
                     </td>
                     <td className="py-2.5 px-3 align-top font-medium">
                       <div>{r.statement}</div>
                       {r.condition_text && (
-                        <div className="text-[11px] mt-0.5" style={{ color: "var(--ink-muted)" }}>
+                        <div className="text-xs mt-0.5" style={{ color: "var(--ink-muted)" }}>
                           Applies to: {r.condition_text}
                         </div>
                       )}
