@@ -33,7 +33,21 @@ export function MutationLabSection({
   const badgeStyle = (cls: MutationCaseResult["classification"]) => {
     if (cls === "contradicted") return { border: "var(--teal)", color: "var(--teal)", bg: "var(--teal-soft)", label: "CONTRADICTED" };
     if (cls === "allowed") return { border: "var(--amber)", color: "var(--amber)", bg: "var(--amber-soft)", label: "ALLOWED" };
-    return { border: "var(--vermilion)", color: "var(--vermilion)", bg: "var(--vermilion-soft)", label: "UNDETERMINED" };
+    return { border: "var(--rule-strong)", color: "var(--ink-secondary)", bg: "var(--paper-bg)", label: "UNDETERMINED" };
+  };
+
+  const renderChangedWordDiff = (original: string, mutated: string) => {
+    const origWords = original.split(/\s+/);
+    const mutWords = mutated.split(/\s+/);
+    const origSet = new Set(origWords.map((w) => w.toLowerCase()));
+    return mutWords.map((w, idx) => {
+      const changed = !origSet.has(w.toLowerCase());
+      return (
+        <span key={idx} className={changed ? "diff-mark-new" : undefined}>
+          {w}{idx < mutWords.length - 1 ? " " : ""}
+        </span>
+      );
+    });
   };
 
   return (
@@ -189,11 +203,13 @@ export function MutationLabSection({
                       </div>
                     )}
                   </div>
-                  <div className="p-2 rounded border" style={{ backgroundColor: "var(--paper-bg)", borderColor: st.border }}>
+                  <div className="p-2.5 rounded border" style={{ backgroundColor: "var(--paper-bg)", borderColor: st.border }}>
                     <div className="text-[10px] font-mono-code uppercase" style={{ color: st.color }}>
-                      Mutated Interpretation
+                      Mutated Interpretation (Changed wording highlighted)
                     </div>
-                    <div className="font-medium mt-0.5">{mc.mutatedInterpretation}</div>
+                    <div className="font-medium mt-0.5 leading-relaxed">
+                      {renderChangedWordDiff(mc.originalStatement, mc.mutatedInterpretation)}
+                    </div>
                   </div>
                 </div>
 

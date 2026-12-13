@@ -11,7 +11,7 @@ All automated checks and interactive browser checks below were executed directly
 | Deterministic benchmark | `npm run benchmark` (`scripts/run-benchmark.ts`) | **52/52 passed (100.0%)** | Tests deterministic offline extractor & gates across 52 curated cases; does not measure open-ended LLM semantic generalization |
 | 12-Domain Unseen Evaluation | `node --experimental-strip-types scripts/evaluate-unseen.ts` | **12/12 passed (100.0%)** | Avg **51.65 ms** local analysis + graph + simulation per request in Node (single run, excludes Gemini network latency) |
 | Hostile & Security QA | `node --experimental-strip-types scripts/phase3-qa.ts` | **10/10 hostile**, **6/6 API failure**, **429 rate limit**, **0 leaks** | Verified `NONE (PASS)` for keys/`AIza`/`localhost`/personal identifiers across `src/`, `api/`, and `dist/assets/` |
-| Production build | `npm run build` (`build:api && tsc -b && vite build`) | **Built in 22.00s** | Standalone ESM `api/extract.js`, `dist/index.html` `0.86 kB`, CSS `23.76 kB` (`5.96 kB` gzip), main JS `595.59 kB` (`169.18 kB` gzip) + 7 lazy feature chunks (`BlastRadiusSection`, `ScopeLabTab`, `OverviewSection`, `StressTestSection`, `MutationLabSection`, `NegotiationSection`, `BreakMePanel`) |
+| Production build | `npm run build` (`build:api && tsc -b && vite build`) | **Built in 5.08s** | Standalone ESM `api/extract.js`, `dist/index.html` `0.86 kB` (`0.48 kB` gzip), CSS `25.50 kB` (`6.34 kB` gzip), main JS `628.83 kB` (`176.65 kB` gzip) + 7 lazy feature chunks (`BlastRadiusSection` `24.74 kB`, `OverviewSection` `16.85 kB`, `ScopeLabTab` `14.93 kB`, `StressTestSection` `10.15 kB`, `MutationLabSection` `8.27 kB`, `NegotiationSection` `7.49 kB`, `BreakMePanel` `5.25 kB`) |
 
 ---
 

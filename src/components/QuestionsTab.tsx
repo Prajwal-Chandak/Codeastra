@@ -22,8 +22,10 @@ import type {
   RankerOutput,
 } from "../engine/types";
 import { ClarificationTreeView } from "./ClarificationTreeView";
+import { friendlyDecisionLabel, friendlyQuestionTitle, GUIDED_GLOSSARY } from "../utils/plainEnglish";
 
 interface QuestionsTabProps {
+  uiMode?: "guided" | "expert";
   graph: DecisionGraph;
   ranker: RankerOutput;
   resolutions: Record<string, DecisionResolution>;
@@ -44,6 +46,7 @@ interface QuestionsTabProps {
 }
 
 export function QuestionsTab({
+  uiMode = "guided",
   graph,
   ranker,
   resolutions,
@@ -67,6 +70,7 @@ export function QuestionsTab({
   const [editingDecisionId, setEditingDecisionId] = useState<string | null>(null);
   const [resKind, setResKind] = useState<DecisionResolutionKind>("client_answer");
   const [resAnswerText, setResAnswerText] = useState("");
+  const isGuided = uiMode === "guided";
 
   const auction = useMemo(
     () => runAssumptionAuction(ranker, graph, auctionBudget, resolvedDecisionIdSet),
@@ -127,11 +131,13 @@ export function QuestionsTab({
           <div className="flex items-center gap-2">
             <Sliders className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
             <div>
-              <h3 className="text-xs font-mono-code font-bold uppercase tracking-wider">
-                Assumption Auction — Question Budget
+              <h3 className="text-sm font-bold tracking-tight">
+                {isGuided ? GUIDED_GLOSSARY.counterfactual.plain : "Assumption Auction — Question Budget"}
               </h3>
-              <p className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                Select max questions to ask now; greedy marginal ranking packs maximum uncertainty reduction.
+              <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
+                {isGuided
+                  ? "Choose how many questions to send your client now; BriefReady picks the highest-value ones first."
+                  : "Select max questions to ask now; greedy marginal ranking packs maximum uncertainty reduction."}
               </p>
             </div>
           </div>
@@ -242,7 +248,9 @@ export function QuestionsTab({
                 Critical unresolved decisions outside this {auction.budget}-question budget:
               </strong>{" "}
               <span style={{ color: "var(--ink)" }}>
-                {auction.uncoveredCriticalDecisions.map((d) => `${d.id} (${d.label})`).join(", ")}
+                {auction.uncoveredCriticalDecisions
+                  .map((d) => (isGuided ? friendlyDecisionLabel(d.id, d.label) : `${d.id} (${d.label})`))
+                  .join(", ")}
               </span>
             </div>
           </div>
@@ -283,28 +291,33 @@ export function QuestionsTab({
                   >
                     {q.tier} &bull; #{idx + 1}
                   </span>
+                  <span className="text-xs font-semibold" style={{ color: "var(--ink)" }}>
+                    {friendlyQuestionTitle(q.id, q.targetCategory)}
+                  </span>
                   <span
-                    className="text-[10px] font-mono-code px-1.5 py-0.5 rounded border"
+                    className="text-[10px] font-medium px-1.5 py-0.5 rounded border"
                     style={{
                       borderColor: inBatch ? "var(--teal)" : "var(--rule)",
                       color: inBatch ? "var(--teal)" : "var(--ink-muted)",
                     }}
                   >
-                    {inBatch ? "IN AUCTION BATCH" : "DEFERRED"}
+                    {inBatch ? "Selected to ask" : "Can wait"}
                   </span>
-                  <span className="text-xs font-mono-code font-semibold">
-                    Gain: {q.score.toFixed(2)}
-                  </span>
+                  {!isGuided && (
+                    <span className="text-xs font-mono-code font-semibold">
+                      Gain: {q.score.toFixed(2)}
+                    </span>
+                  )}
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setExpandedWhy((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
                   aria-expanded={openWhy}
-                  className="px-2 py-1 rounded text-[11px] border flex items-center gap-1"
+                  className="px-2 py-1 rounded text-[11px] border flex items-center gap-1 interactive-chip"
                   style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
                 >
-                  <span>Why this rank</span>
+                  <span>{isGuided ? "Why ask this" : "Why this rank"}</span>
                   {openWhy ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
               </div>
@@ -329,19 +342,27 @@ export function QuestionsTab({
                 ))}
               </div>
 
-              {openWhy && (
-                <div
-                  className="mt-2.5 p-2.5 rounded border text-[11px] font-mono-code space-y-1 animate-fade-in"
-                  style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}
-                >
-                  <div>Formula: {q.whyThisRank}</div>
-                  {q.contributions.map((c) => (
-                    <div key={c.decisionId} style={{ color: "var(--ink-secondary)" }}>
-                      &bull; {c.decisionId} ({c.decisionLabel}): remaining={c.remainingImportance} &times; rel={c.relevance} = {c.product.toFixed(2)}
+              <div className="collapsible-body" data-open={openWhy}>
+                <div className="collapsible-inner">
+                  {openWhy && (
+                    <div
+                      className="mt-2.5 p-2.5 rounded border text-xs space-y-1"
+                      style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}
+                    >
+                      <div className={isGuided ? "" : "font-mono-code text-[11px]"}>
+                        {isGuided
+                          ? `Clarifies ${q.contributions.length} open decision(s) cleanly.`
+                          : `Formula: ${q.whyThisRank}`}
+                      </div>
+                      {q.contributions.map((c) => (
+                        <div key={c.decisionId} className={isGuided ? "text-[11px]" : "font-mono-code text-[11px]"} style={{ color: "var(--ink-secondary)" }}>
+                          &bull; {isGuided ? friendlyDecisionLabel(c.decisionId, c.decisionLabel) : `${c.decisionId} (${c.decisionLabel}): remaining=${c.remainingImportance} × rel=${c.relevance} = ${c.product.toFixed(2)}`}
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           );
         })}
@@ -354,8 +375,12 @@ export function QuestionsTab({
             {ranker.suppressed.map((sq) => (
               <div key={sq.id} className="text-xs flex flex-wrap justify-between gap-2 py-1">
                 <span style={{ color: "var(--ink-secondary)" }}>{sq.prompt}</span>
-                <span className="font-mono-code text-[11px]" style={{ color: "var(--amber)" }}>
-                  waiting on: {sq.suppressedBy.join(", ")} (score {sq.score.toFixed(2)})
+                <span className={isGuided ? "text-[11px]" : "font-mono-code text-[11px]"} style={{ color: "var(--amber)" }}>
+                  waiting on:{" "}
+                  {sq.suppressedBy
+                    .map((pid) => (isGuided ? friendlyDecisionLabel(pid) : pid))
+                    .join(", ")}
+                  {!isGuided ? ` (score ${sq.score.toFixed(2)})` : ""}
                 </span>
               </div>
             ))}
@@ -682,7 +707,10 @@ export function QuestionsTab({
       )}
 
       {/* Counterfactual Clarification Decision Tree */}
-      <ClarificationTreeView analyses={auction.counterfactualAnalyses ?? []} />
+      <ClarificationTreeView
+        uiMode={uiMode}
+        analyses={auction.counterfactualAnalyses ?? []}
+      />
     </div>
   );
 }

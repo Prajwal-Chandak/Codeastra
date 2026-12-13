@@ -28,8 +28,9 @@ import { AcceptanceSection } from "./components/AcceptanceSection";
 import { BriefTab } from "./components/BriefTab";
 import { CommandPalette } from "./components/CommandPalette";
 import { EvidenceTab } from "./components/EvidenceTab";
-import { GuidedStepperBar } from "./components/GuidedStepperBar";
+import { GuidedStepperBar, GUIDED_STAGES } from "./components/GuidedStepperBar";
 import { PaperDocumentPane } from "./components/PaperDocumentPane";
+import { ProductTourModal } from "./components/ProductTourModal";
 import { QuestionsTab } from "./components/QuestionsTab";
 import { ReliabilitySection } from "./components/ReliabilitySection";
 import { RightInspectorPane } from "./components/RightInspectorPane";
@@ -62,6 +63,7 @@ import { applyApprovedPatches, proposeClientReplyPatches } from "./engine/patch"
 import { maskPiiBeforeSend, restorePiiTokens } from "./engine/pii";
 import { buildHandoverCapsule } from "./engine/capsule";
 import { buildProjectDependencyGraph } from "./engine/projectGraph";
+import { friendlyQuestionTitle } from "./utils/plainEnglish";
 import { runMutationLaboratory } from "./engine/mutationLab";
 import {
   generateNegotiationPackages,
@@ -171,11 +173,13 @@ export default function App() {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [showLeftSource, setShowLeftSource] = useState(true);
   const [wideSourcePane, setWideSourcePane] = useState(false);
-  const [showRightInspector, setShowRightInspector] = useState(true);
+  const [showRightInspector, setShowRightInspector] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [mobilePane, setMobilePane] = useState<MobilePane>("workspace");
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [breakMeModalOpen, setBreakMeModalOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [showTourPrompt, setShowTourPrompt] = useState(true);
 
   // Async Extraction State
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -540,7 +544,10 @@ export default function App() {
     const openP0 = ranker.active.find((q) => q.tier === "P0");
     if (openP0) {
       return {
-        label: `Answer ${openP0.id} (${openP0.tier})`,
+        label:
+          uiMode === "guided"
+            ? `Answer: ${friendlyQuestionTitle(openP0.id, openP0.targetCategory)}`
+            : `Answer ${openP0.id} (${openP0.tier})`,
         section: "questions" as const,
       };
     }
@@ -721,6 +728,7 @@ export default function App() {
       setInspectingSnapshotVersion(null);
       setSelectedRecordId(gate.accepted[0]?.id ?? null);
       setFocusMode(false);
+      setShowRightInspector(uiMode === "expert");
       setActiveSection("evidence");
       setMobilePane("workspace");
       setScreen("workbench");
@@ -1566,6 +1574,18 @@ export default function App() {
         )}
       </Suspense>
 
+      <ProductTourModal
+        open={tourOpen}
+        onClose={() => {
+          setTourOpen(false);
+          setShowTourPrompt(false);
+        }}
+        onJumpSection={(sec) => {
+          setActiveSection(sec);
+          setMobilePane("workspace");
+        }}
+      />
+
       {screen === "intake" ? (
         <>
           {/* Compact Top Studio Brand Bar */}
@@ -1748,7 +1768,10 @@ export default function App() {
                     <button
                       key={m}
                       type="button"
-                      onClick={() => setUiMode(m)}
+                      onClick={() => {
+                        setUiMode(m);
+                        setShowRightInspector(m === "expert");
+                      }}
                       className="px-2 py-0.5 rounded font-semibold capitalize transition-colors"
                       style={{
                         backgroundColor: uiMode === m ? "var(--teal-soft)" : "transparent",
@@ -1759,6 +1782,18 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setTourOpen(true)}
+                  className="px-2 py-1 rounded border text-xs flex items-center gap-1 interactive-chip"
+                  style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
+                  title="Open quick 4-step product tour"
+                  aria-label="Open product tour"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">Tour</span>
+                </button>
 
                 <button
                   type="button"
@@ -1919,7 +1954,7 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              {mobilePane === "workspace" && (
+              {mobilePane === "workspace" && uiMode === "expert" && (
                 <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
                   {navItems.map(({ id, label, count }) => {
                     const active = activeSection === id;
@@ -1945,7 +1980,7 @@ export default function App() {
             </div>
           </header>
 
-          {/* Guided Mode 5-Step Bar + Next Best Action */}
+          {/* Guided Mode 6-Stage Progression Bar + Next Best Action */}
           {uiMode === "guided" && !focusMode && (
             <GuidedStepperBar
               activeSection={activeSection}
@@ -1954,6 +1989,12 @@ export default function App() {
               quarantinedCount={quarantined.length}
               openQuestionsCount={ranker.active.length}
               pendingDoDCount={displayAcceptance.filter((a) => a.status === "proposed" || a.needsReview).length}
+              showTourPrompt={showTourPrompt}
+              onStartTour={() => {
+                setShowTourPrompt(false);
+                setTourOpen(true);
+              }}
+              onDismissTourPrompt={() => setShowTourPrompt(false)}
               onSelectSection={(sec) => {
                 setActiveSection(sec);
                 setMobilePane("workspace");
@@ -2094,18 +2135,25 @@ export default function App() {
                       ? wideSourcePane
                         ? "lg:col-span-4"
                         : "lg:col-span-5"
-                      : showLeftSource || showRightInspector
-                      ? "lg:col-span-8"
+                      : showLeftSource
+                      ? wideSourcePane
+                        ? "lg:col-span-7"
+                        : "lg:col-span-8"
+                      : showRightInspector
+                      ? "lg:col-span-9"
                       : "lg:col-span-12"
                   } ${mobilePane === "workspace" ? "block" : "hidden lg:block"}`}
                 >
                   {activeSection === "overview" && (
                     <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Overview...</div>}>
                       <OverviewSection
+                        uiMode={uiMode}
                         readiness={readiness}
                         records={displayRecords}
                         quarantined={quarantined}
+                        acceptanceConditions={displayAcceptance}
                         ranker={ranker}
+                        nextBestAction={nextBestAction}
                         timeline={timeline}
                         inspectingSnapshotVersion={inspectingSnapshotVersion}
                         onInspectSnapshot={setInspectingSnapshotVersion}
@@ -2132,6 +2180,7 @@ export default function App() {
 
                   {activeSection === "evidence" && (
                     <EvidenceTab
+                      uiMode={uiMode}
                       records={displayRecords}
                       quarantined={quarantined}
                       acceptanceConditions={displayAcceptance}
@@ -2165,6 +2214,7 @@ export default function App() {
 
                   {activeSection === "questions" && (
                     <QuestionsTab
+                      uiMode={uiMode}
                       graph={graph}
                       ranker={ranker}
                       resolutions={displayResolutions}
@@ -2256,6 +2306,7 @@ export default function App() {
                   {activeSection === "blast" && (
                     <Suspense fallback={<div className="studio-panel p-4 text-xs">Loading Blast Radius & Graph...</div>}>
                       <BlastRadiusSection
+                        uiMode={uiMode}
                         originalText={originalSourceText}
                         records={displayRecords}
                         resolutions={displayResolutions}
@@ -2387,61 +2438,44 @@ export default function App() {
                     />
                   )}
 
-                  {/* Guided Mode Friendly Step Navigation Footer */}
+                  {/* Guided Mode Friendly 6-Stage Bottom Footer */}
                   {uiMode === "guided" && !focusMode && (
                     <div
                       className="no-print mt-5 studio-panel p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
                       aria-label="Guided step navigation footer"
                     >
                       {(() => {
-                        const flow: Array<{ id: StudioSection; label: string }> = [
-                          { id: "evidence", label: "Step 1: Review Extracted Scope" },
-                          { id: "scope", label: "Step 2: Compare Ambiguous Choices" },
-                          { id: "questions", label: "Step 3: Pick Client Questions" },
-                          { id: "acceptance", label: "Step 4: Approve Handover Checks" },
-                          { id: "brief", label: "Step 5: Export Verified Brief" },
-                        ];
-                        const cur = flow.findIndex((f) => f.id === activeSection);
-                        const prevStep = cur > 0 ? flow[cur - 1] : null;
-                        const nextStep = cur >= 0 && cur < flow.length - 1 ? flow[cur + 1] : null;
+                        const cur = GUIDED_STAGES.findIndex((st) => st.sections.includes(activeSection));
+                        const prevStep = cur > 0 ? GUIDED_STAGES[cur - 1] : null;
+                        const nextStep = cur >= 0 && cur < GUIDED_STAGES.length - 1 ? GUIDED_STAGES[cur + 1] : null;
                         return (
                           <>
                             <div className="flex items-center gap-2">
                               {prevStep && (
                                 <button
                                   type="button"
-                                  onClick={() => setActiveSection(prevStep.id)}
+                                  onClick={() => setActiveSection(prevStep.primarySection)}
                                   className="px-2.5 py-1.5 rounded border text-xs flex items-center gap-1 interactive-chip"
                                   style={{ borderColor: "var(--rule)", color: "var(--ink-secondary)" }}
                                 >
                                   <ChevronLeft className="w-3.5 h-3.5" />
-                                  <span>Back</span>
+                                  <span>Back: {prevStep.shortLabel}</span>
                                 </button>
                               )}
                               <span style={{ color: "var(--ink-muted)" }}>
                                 {cur >= 0
-                                  ? `Step ${cur + 1} of 5`
+                                  ? `Stage ${cur + 1} of ${GUIDED_STAGES.length}`
                                   : "Viewing detail workspace"}
                               </span>
                             </div>
                             <div className="flex items-center gap-2">
-                              {cur === -1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveSection("evidence")}
-                                  className="px-3 py-1.5 rounded border text-xs font-semibold interactive-chip"
-                                  style={{ borderColor: "var(--teal)", color: "var(--teal)" }}
-                                >
-                                  Return to Guided Steps
-                                </button>
-                              )}
                               {nextStep && (
                                 <button
                                   type="button"
-                                  onClick={() => setActiveSection(nextStep.id)}
+                                  onClick={() => setActiveSection(nextStep.primarySection)}
                                   className="px-3 py-1.5 rounded text-xs font-semibold btn-mint-primary flex items-center gap-1 interactive-chip"
                                 >
-                                  <span>Continue to {nextStep.label}</span>
+                                  <span>Continue: {nextStep.shortLabel.replace(/^\d+\.\s*/, "")}</span>
                                   <ChevronRight className="w-3.5 h-3.5" />
                                 </button>
                               )}

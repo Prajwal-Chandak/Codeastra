@@ -28,6 +28,7 @@ import {
   type StressConstraintProfile,
   type TimelineSnapshot,
 } from "../engine/types";
+import { BriefDocumentView } from "./BriefDocumentView";
 import { CapsulePanel } from "./CapsulePanel";
 import { ManifestVerifierModal } from "./ManifestVerifierModal";
 import { PerspectiveTranslatorPanel } from "./PerspectiveTranslatorPanel";
@@ -111,7 +112,7 @@ export function BriefTab({
   onNotify,
   onCopyText,
 }: BriefTabProps) {
-  const [editorMode, setEditorMode] = useState<"edit" | "preview">("edit");
+  const [editorMode, setEditorMode] = useState<"edit" | "preview">("preview");
   const [newCat, setNewCat] = useState<Category>("features");
   const [newStmt, setNewStmt] = useState("");
 
@@ -328,16 +329,15 @@ export function BriefTab({
             }}
           />
         ) : (
-          <div
-            className="rounded border p-5 sm:p-6 font-serif-paper text-sm leading-relaxed whitespace-pre-wrap"
-            style={{
-              backgroundColor: "var(--paper-bg)",
-              borderColor: "var(--rule)",
-              color: "var(--ink)",
-            }}
-          >
-            {editedBriefText}
-          </div>
+          <BriefDocumentView
+            uiMode={uiMode}
+            records={records}
+            compiled={compiled}
+            acceptanceConditions={acceptanceConditions}
+            editedBriefText={editedBriefText}
+            isBriefManuallyEdited={isBriefManuallyEdited}
+            originalText={sources[0]?.text ?? ""}
+          />
         )}
       </div>
 

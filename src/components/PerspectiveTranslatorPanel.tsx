@@ -6,6 +6,7 @@ import type {
   RequirementRecord,
   StakeholderPerspectiveId,
 } from "../engine/types";
+import { friendlyCategoryLabel } from "../utils/plainEnglish";
 
 interface PerspectiveTranslatorPanelProps {
   records: RequirementRecord[];
@@ -80,7 +81,7 @@ export function PerspectiveTranslatorPanel({
       </div>
 
       {/* Role Switcher */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 p-1 rounded border w-fit" style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}>
         {PERSPECTIVES.map((p) => {
           const active = p.id === perspective;
           return (
@@ -88,11 +89,11 @@ export function PerspectiveTranslatorPanel({
               key={p.id}
               type="button"
               onClick={() => setPerspective(p.id)}
-              className="px-2.5 py-1 rounded border text-xs font-medium interactive-chip"
+              className="px-3 py-1 rounded text-xs font-medium transition-all"
               style={{
-                borderColor: active ? "var(--teal)" : "var(--rule)",
-                backgroundColor: active ? "var(--teal-soft)" : "var(--paper-bg)",
+                backgroundColor: active ? "var(--teal-soft)" : "transparent",
                 color: active ? "var(--teal)" : "var(--ink-secondary)",
+                border: active ? "1px solid var(--teal)" : "1px solid transparent",
               }}
             >
               {p.label}
@@ -116,9 +117,15 @@ export function PerspectiveTranslatorPanel({
           return (
             <div key={item.requirementId} className="p-3 space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono-code text-[10px]" style={{ color: "var(--ink-muted)" }}>
-                  #{item.requirementId} &bull; {item.category}
-                </span>
+                {perspective === "client" ? (
+                  <span className="text-[11px] font-medium" style={{ color: "var(--ink-muted)" }}>
+                    {friendlyCategoryLabel(item.category)}
+                  </span>
+                ) : (
+                  <span className="font-mono-code text-[10px]" style={{ color: "var(--ink-muted)" }}>
+                    #{item.requirementId} &bull; {item.category}
+                  </span>
+                )}
                 <span
                   className="px-1.5 py-0.5 rounded border text-[10px] font-mono-code uppercase"
                   style={{ borderColor: kindColor, color: kindColor }}

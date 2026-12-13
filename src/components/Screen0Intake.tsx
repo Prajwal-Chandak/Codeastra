@@ -1,10 +1,12 @@
 import {
   AlertCircle,
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   ClipboardPaste,
   Eraser,
   GitBranch,
+  HelpCircle,
   Lock,
   ScanSearch,
   ShieldAlert,
@@ -13,11 +15,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { runVaguenessRadar } from "../engine/radar";
 import { SAMPLE_REQUESTS, type SampleProjectRequest } from "../engine/samples";
 import type { CapsuleImportPreview } from "../engine/types";
 import { CapsulePanel } from "./CapsulePanel";
+import { LandingPipelinePreview } from "./LandingPipelinePreview";
 
 export type AnalysisStage =
   | "received"
@@ -48,12 +51,12 @@ interface Screen0IntakeProps {
   onNotify: (msg: string) => void;
 }
 
-const ANALYSIS_STAGES: Array<{ id: AnalysisStage; label: string }> = [
-  { id: "received", label: "Request received" },
-  { id: "extracting", label: "Extraction" },
-  { id: "verifying", label: "Evidence verification" },
-  { id: "mapping", label: "Decision mapping" },
-  { id: "compiling", label: "Brief compilation" },
+const ANALYSIS_STEPS: Array<{ id: AnalysisStage; label: string }> = [
+  { id: "received", label: "Reading your request" },
+  { id: "extracting", label: "Extracting requirements" },
+  { id: "verifying", label: "Checking supporting evidence" },
+  { id: "mapping", label: "Identifying missing information & links" },
+  { id: "compiling", label: "Preparing your workspace" },
 ];
 
 export function Screen0Intake({
@@ -80,6 +83,9 @@ export function Screen0Intake({
   const [showRadarPreview, setShowRadarPreview] = useState(true);
   const [showFollowUpBox, setShowFollowUpBox] = useState(false);
   const [showCapsuleImport, setShowCapsuleImport] = useState(false);
+  const [showModeHelp, setShowModeHelp] = useState(false);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+
   const radar = useMemo(() => runVaguenessRadar(text), [text]);
   const charCount = text.length;
   const overLimit = charCount > 8000;
@@ -106,17 +112,26 @@ export function Screen0Intake({
     onChangeText(sample.text);
   };
 
+  const handleStartAnalysing = () => {
+    if (text.trim() && !overLimit) {
+      onRunOnline();
+      return;
+    }
+    editorRef.current?.focus();
+    onNotify("Paste a client message below, or try an example request");
+  };
+
   const renderLiveHighlightedPreview = () => {
     if (!showRadarPreview || !text.trim()) return null;
 
     if (radar.matches.length === 0) {
       return (
         <div
-          className="px-4 py-2 border-t flex items-center gap-2 text-xs font-mono-code animate-fade-in"
+          className="px-4 py-2 border-t flex items-center gap-2 text-xs animate-fade-in"
           style={{ borderColor: "var(--rule)", color: "var(--teal)" }}
         >
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Vagueness Radar: 0 ambiguous terms spotted locally.</span>
+          <span>No vague wording flagged in this message yet.</span>
         </div>
       );
     }
@@ -150,11 +165,11 @@ export function Screen0Intake({
         style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
         aria-live="polite"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-code">
-          <span style={{ color: "var(--amber)" }}>
-            Real-time Vagueness Radar: {radar.matches.length} ambiguous phrase(s) underlined
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="font-medium" style={{ color: "var(--amber)" }}>
+            Live Vagueness Check: {radar.matches.length} unclear phrase{radar.matches.length === 1 ? "" : "s"} spotted
           </span>
-          <span style={{ color: "var(--ink-muted)" }}>Hover phrase for risk reason</span>
+          <span style={{ color: "var(--ink-muted)" }}>Hover any underlined word to see why</span>
         </div>
         <div
           className="font-serif-paper text-sm leading-relaxed max-h-24 overflow-y-auto whitespace-pre-wrap break-words"
@@ -166,32 +181,71 @@ export function Screen0Intake({
     );
   };
 
-  const currentStageIndex = ANALYSIS_STAGES.findIndex((s) => s.id === analysisStage);
+  const currentStageIndex = ANALYSIS_STEPS.findIndex((s) => s.id === analysisStage);
 
   return (
     <section
-      className="max-w-3xl mx-auto px-4 pt-5 pb-10 sm:pt-8 animate-fade-up"
+      className="max-w-6xl mx-auto px-4 pt-5 pb-10 sm:pt-7 animate-fade-up"
       aria-labelledby="intake-heading"
     >
-      {/* Editorial Studio Headline */}
-      <div className="mb-5 space-y-1.5">
-        <div
-          className="text-[11px] font-mono-code font-semibold uppercase tracking-[0.12em]"
-          style={{ color: "var(--ink-muted)" }}
-        >
-          PRE-DEVELOPMENT INTELLIGENCE
+      {/* Hero Band + Primary Actions Above the Fold */}
+      <div className="mb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="space-y-2 max-w-2xl">
+          <div className="inline-flex items-center gap-2 text-xs font-medium" style={{ color: "var(--teal)" }}>
+            <span
+              className="w-5 h-5 rounded flex items-center justify-center font-mono-code text-[10px] font-bold animate-soft-breathe"
+              style={{
+                backgroundColor: "var(--teal-soft)",
+                border: "1px solid var(--teal)",
+              }}
+            >
+              [=]
+            </span>
+            <span>Clarity before code &bull; Zero login required</span>
+          </div>
+
+          <h1
+            id="intake-heading"
+            className="text-2xl sm:text-4xl font-bold tracking-tight"
+            style={{ color: "var(--ink)" }}
+          >
+            Turn messy client messages into verified project briefs.
+          </h1>
+          <p className="text-sm leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+            Paste any WhatsApp note, email, or call summary. BriefReady checks what is backed by
+            the client&rsquo;s exact words, catches hidden assumptions, and tells you what to ask before building.
+          </p>
         </div>
-        <h1
-          id="intake-heading"
-          className="text-2xl sm:text-4xl font-bold tracking-tight"
-          style={{ color: "var(--ink)" }}
-        >
-          Clarity before code.
-        </h1>
-        <p className="text-sm leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
-          Turn client conversations into evidence-verified requirements, expose scope collisions, and
-          compile testable acceptance criteria without inventing assumptions.
-        </p>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleStartAnalysing}
+            disabled={isAnalyzing}
+            className="touch-target btn-mint-primary px-4 py-2 rounded-md text-xs flex items-center gap-1.5"
+          >
+            <span>Start Analysing</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onChangeText(restaurantSample.text);
+              onRunLocalOnly(restaurantSample.text);
+            }}
+            disabled={isAnalyzing}
+            className="touch-target px-3.5 py-2 rounded-md border text-xs font-medium flex items-center gap-1.5 interactive-chip"
+            style={{
+              borderColor: "var(--rule-strong)",
+              backgroundColor: "var(--paper-elevated)",
+              color: "var(--ink)",
+            }}
+          >
+            <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--teal)" }} aria-hidden="true" />
+            <span>Try Interactive Demo</span>
+          </button>
+        </div>
       </div>
 
       {errorBanner && (
@@ -223,397 +277,441 @@ export function Screen0Intake({
         </div>
       )}
 
-      {/* Focused Studio Editor Panel */}
-      <div
-        className="studio-panel overflow-hidden"
-        style={{ boxShadow: "var(--shadow-card)" }}
-      >
-        {/* Editor Top Header */}
-        <div
-          className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
-          style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
-        >
-          <label
-            htmlFor="client-request-input"
-            className="text-[11px] font-mono-code font-semibold uppercase tracking-[0.09em]"
-            style={{ color: "var(--ink-muted)" }}
-          >
-            CLIENT REQUEST
-          </label>
-
-          <div className="flex items-center gap-2">
-            <span
-              className="text-[11px] font-mono-code"
-              style={{ color: overLimit ? "var(--vermilion)" : "var(--ink-muted)" }}
-              aria-live="polite"
-            >
-              {charCount.toLocaleString()} / 8,000
-            </span>
-
-            <button
-              type="button"
-              onClick={handlePasteFromClipboard}
-              disabled={isAnalyzing}
-              className="px-2 py-1 rounded text-[11px] font-medium border flex items-center gap-1 interactive-chip"
-              style={{
-                borderColor: "var(--rule)",
-                color: "var(--ink-secondary)",
-                backgroundColor: "var(--paper-elevated)",
-              }}
-              title="Paste from clipboard"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Paste</span>
-            </button>
-
-            {text.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onChangeText("")}
-                disabled={isAnalyzing}
-                className="px-2 py-1 rounded text-[11px] font-medium border flex items-center gap-1 interactive-chip"
-                style={{
-                  borderColor: "var(--rule)",
-                  color: "var(--ink-muted)",
-                  backgroundColor: "var(--paper-elevated)",
-                }}
-                title="Clear editor"
-              >
-                <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Clear</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Request Textarea */}
-        <textarea
-          id="client-request-input"
-          rows={6}
-          value={text}
-          onChange={(e) => onChangeText(e.target.value)}
-          disabled={isAnalyzing}
-          placeholder='Paste a WhatsApp chat, email, or project brief — e.g. "We need a modern clinic website with appointment booking. Simple and ready ASAP."'
-          className="w-full p-4 text-[15px] leading-relaxed resize-y border-0 focus:outline-none bg-transparent"
-          style={{ color: "var(--ink)" }}
-        />
-
-        {overLimit && (
-          <div className="px-4 pb-2 text-xs font-medium" style={{ color: "var(--vermilion)" }}>
-            Input exceeds the 8,000-character limit. Shorten before running online analysis.
-          </div>
-        )}
-
-        {/* Optional Follow-Up Client Reply Input for Cross-Message Contradiction Check */}
-        <div className="px-4 pb-2.5">
-          <button
-            type="button"
-            onClick={() => setShowFollowUpBox((v) => !v)}
-            className="text-[11px] font-mono-code hover:underline"
-            style={{ color: "var(--ink-muted)" }}
-          >
-            {showFollowUpBox
-              ? "Hide optional follow-up message"
-              : "+ Attach optional follow-up client reply (contradiction check)"}
-          </button>
-          {showFollowUpBox && (
-            <textarea
-              rows={2}
-              value={followUpText}
-              onChange={(e) => onChangeFollowUpText(e.target.value)}
-              disabled={isAnalyzing}
-              placeholder='Optional later client reply — e.g. "Actually we now want UPI payments on checkout."'
-              aria-label="Optional follow-up client reply"
-              className="mt-1.5 w-full p-2.5 rounded border text-xs resize-y"
-              style={{
-                backgroundColor: "var(--paper-bg)",
-                borderColor: "var(--rule)",
-                color: "var(--ink)",
-              }}
-            />
-          )}
-        </div>
-
-        {renderLiveHighlightedPreview()}
-
-        {/* Editor Action Footer */}
-        <div
-          className="px-4 py-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setShowRadarPreview((v) => !v)}
-              className="text-xs font-mono-code hover:underline"
-              style={{
-                color: radar.matches.length > 0 ? "var(--amber)" : "var(--ink-muted)",
-              }}
-            >
-              {radar.matches.length} ambiguous phrase{radar.matches.length === 1 ? "" : "s"}
-            </button>
-
-            <label
-              className="inline-flex items-center gap-1.5 text-xs cursor-pointer"
-              title="Masks emails, phone numbers, and amounts before sending to /api/extract"
-            >
-              <input
-                type="checkbox"
-                checked={maskPii}
-                onChange={(e) => onToggleMaskPii(e.target.checked)}
-                className="w-3.5 h-3.5 accent-emerald-500"
-              />
-              <Lock className="w-3 h-3" style={{ color: "var(--teal)" }} aria-hidden="true" />
-              <span style={{ color: "var(--ink-secondary)" }}>Mask PII</span>
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {isAnalyzing && (
-              <button
-                type="button"
-                onClick={onCancelAnalyze}
-                className="touch-target px-3 py-1.5 rounded-md text-xs font-semibold border interactive-chip"
-                style={{
-                  borderColor: "var(--vermilion)",
-                  color: "var(--vermilion)",
-                  backgroundColor: "var(--vermilion-soft)",
-                }}
-              >
-                Cancel
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onRunLocalOnly()}
-              disabled={isAnalyzing || !text.trim()}
-              className="touch-target px-3 py-1.5 rounded-md text-xs font-medium border interactive-chip disabled:opacity-45"
-              style={{
-                borderColor: "var(--rule-strong)",
-                color: "var(--ink-secondary)",
-                backgroundColor: "var(--paper-elevated)",
-              }}
-            >
-              Local-only analysis
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onRunOnline()}
-              disabled={isAnalyzing || !text.trim() || overLimit}
-              className="touch-target btn-mint-primary px-4 py-1.5 rounded-md text-xs flex items-center gap-1.5 disabled:opacity-45"
-            >
-              <span>{isAnalyzing ? "Analysing..." : "Analyse request"}</span>
-              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        {/* Honest Multi-Stage Analysis Sequence (no fake percentages) */}
-        {isAnalyzing && (
+      {/* Main Split: Distraction-Free Request Workspace (Left) + Illustrative Preview (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="lg:col-span-7 space-y-3.5">
           <div
-            className="px-4 py-3 border-t space-y-2 animate-fade-in"
-            style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}
-            aria-live="polite"
+            className="studio-panel overflow-hidden"
+            style={{ boxShadow: "var(--shadow-card)" }}
           >
-            <div className="flex items-center justify-between text-[11px] font-mono-code">
-              <span style={{ color: "var(--teal)" }}>{progressLabel}</span>
-              <span style={{ color: "var(--ink-muted)" }}>12s budget + deterministic fallback</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-              {ANALYSIS_STAGES.map((st, idx) => {
-                const done = idx < currentStageIndex;
-                const active = idx === currentStageIndex;
-                return (
-                  <div
-                    key={st.id}
-                    className="px-2 py-1 rounded border text-[10px] font-mono-code truncate"
+            {/* Editor Header */}
+            <div
+              className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+              style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
+            >
+              <label
+                htmlFor="client-request-input"
+                className="text-xs font-semibold"
+                style={{ color: "var(--ink)" }}
+              >
+                Your Client Request
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span
+                  className="text-[11px] font-mono-code"
+                  style={{ color: overLimit ? "var(--vermilion)" : "var(--ink-muted)" }}
+                  aria-live="polite"
+                >
+                  {charCount.toLocaleString()} / 8,000 chars
+                </span>
+
+                <button
+                  type="button"
+                  onClick={handlePasteFromClipboard}
+                  disabled={isAnalyzing}
+                  className="px-2.5 py-1 rounded text-[11px] font-medium border flex items-center gap-1 interactive-chip"
+                  style={{
+                    borderColor: "var(--rule)",
+                    color: "var(--ink-secondary)",
+                    backgroundColor: "var(--paper-elevated)",
+                  }}
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Paste</span>
+                </button>
+
+                {text.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeText("")}
+                    disabled={isAnalyzing}
+                    className="px-2.5 py-1 rounded text-[11px] font-medium border flex items-center gap-1 interactive-chip"
                     style={{
-                      borderColor: active
-                        ? "var(--teal)"
-                        : done
-                        ? "var(--rule-strong)"
-                        : "var(--rule)",
-                      backgroundColor: active ? "var(--teal-soft)" : "var(--paper-bg)",
-                      color: active ? "var(--teal)" : done ? "var(--ink)" : "var(--ink-muted)",
+                      borderColor: "var(--rule)",
+                      color: "var(--ink-muted)",
+                      backgroundColor: "var(--paper-elevated)",
                     }}
                   >
-                    {done ? "✓ " : active ? "• " : ""}
-                    {st.label}
-                  </div>
-                );
-              })}
+                    <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="h-1 rounded-full shimmer-bar w-full" />
+
+            {/* Spacious Request Input */}
+            <textarea
+              ref={editorRef}
+              id="client-request-input"
+              rows={6}
+              value={text}
+              onChange={(e) => onChangeText(e.target.value)}
+              disabled={isAnalyzing}
+              placeholder='Paste a client WhatsApp message, email, or call notes — e.g. "We need a modern clinic website with appointment booking ASAP. No customer accounts needed."'
+              className="w-full p-4 text-[15px] leading-relaxed resize-y border-0 focus:outline-none bg-transparent"
+              style={{ color: "var(--ink)" }}
+            />
+
+            {!text.trim() && (
+              <div
+                className="px-4 pb-3 flex flex-wrap items-center gap-1.5 text-[11px]"
+                style={{ color: "var(--ink-muted)" }}
+              >
+                <span>Not sure what to include? Include:</span>
+                {[
+                  "Features wanted",
+                  "What is NOT needed",
+                  "Target date",
+                  "Who provides content/hosting",
+                ].map((hint) => (
+                  <span
+                    key={hint}
+                    className="px-2 py-0.5 rounded border"
+                    style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
+                  >
+                    {hint}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {overLimit && (
+              <div className="px-4 pb-2 text-xs font-medium" style={{ color: "var(--vermilion)" }}>
+                Input exceeds the 8,000-character cap. Shorten before running AI-assisted analysis.
+              </div>
+            )}
+
+            {/* Optional Follow-Up Client Reply */}
+            <div className="px-4 pb-2.5">
+              <button
+                type="button"
+                onClick={() => setShowFollowUpBox((v) => !v)}
+                className="text-xs hover:underline font-medium"
+                style={{ color: "var(--ink-muted)" }}
+              >
+                {showFollowUpBox
+                  ? "Hide follow-up client reply"
+                  : "+ Attach a later client reply (checks if anything changed)"}
+              </button>
+              {showFollowUpBox && (
+                <textarea
+                  rows={2}
+                  value={followUpText}
+                  onChange={(e) => onChangeFollowUpText(e.target.value)}
+                  disabled={isAnalyzing}
+                  placeholder='Optional later message — e.g. "Actually we now want UPI checkout too."'
+                  aria-label="Optional follow-up client reply"
+                  className="mt-1.5 w-full p-2.5 rounded border text-xs resize-y"
+                  style={{
+                    backgroundColor: "var(--paper-bg)",
+                    borderColor: "var(--rule)",
+                    color: "var(--ink)",
+                  }}
+                />
+              )}
+            </div>
+
+            {renderLiveHighlightedPreview()}
+
+            {/* Action Bar */}
+            <div
+              className="px-4 py-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-bg)" }}
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowRadarPreview((v) => !v)}
+                  className="text-xs font-medium hover:underline"
+                  style={{
+                    color: radar.matches.length > 0 ? "var(--amber)" : "var(--ink-muted)",
+                  }}
+                >
+                  {radar.matches.length} unclear phrase{radar.matches.length === 1 ? "" : "s"}
+                </button>
+
+                <label
+                  className="inline-flex items-center gap-1.5 text-xs cursor-pointer"
+                  title="Masks emails, phone numbers, and prices before AI-assisted analysis"
+                >
+                  <input
+                    type="checkbox"
+                    checked={maskPii}
+                    onChange={(e) => onToggleMaskPii(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-emerald-500"
+                  />
+                  <Lock className="w-3 h-3" style={{ color: "var(--teal)" }} aria-hidden="true" />
+                  <span style={{ color: "var(--ink-secondary)" }}>Mask PII</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setShowModeHelp((v) => !v)}
+                  className="text-[11px] flex items-center gap-1 hover:underline"
+                  style={{ color: "var(--ink-muted)" }}
+                >
+                  <HelpCircle className="w-3 h-3" />
+                  <span>Processing modes</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {isAnalyzing && (
+                  <button
+                    type="button"
+                    onClick={onCancelAnalyze}
+                    className="touch-target px-3 py-1.5 rounded-md text-xs font-semibold border interactive-chip"
+                    style={{
+                      borderColor: "var(--vermilion)",
+                      color: "var(--vermilion)",
+                      backgroundColor: "var(--vermilion-soft)",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onRunLocalOnly()}
+                  disabled={isAnalyzing || !text.trim()}
+                  className="touch-target px-3 py-1.5 rounded-md text-xs font-medium border interactive-chip disabled:opacity-45"
+                  style={{
+                    borderColor: "var(--rule-strong)",
+                    color: "var(--ink-secondary)",
+                    backgroundColor: "var(--paper-elevated)",
+                  }}
+                >
+                  Local-only analysis
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onRunOnline()}
+                  disabled={isAnalyzing || !text.trim() || overLimit}
+                  className="touch-target btn-mint-primary px-4 py-1.5 rounded-md text-xs flex items-center gap-1.5 disabled:opacity-45"
+                >
+                  <span>{isAnalyzing ? "Analysing..." : "Analyse Project"}</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {showModeHelp && (
+              <div
+                className="px-4 py-2.5 border-t text-xs grid grid-cols-1 sm:grid-cols-2 gap-2 animate-fade-in"
+                style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)", color: "var(--ink-secondary)" }}
+              >
+                <div>
+                  <strong style={{ color: "var(--teal)" }}>Analyse Project (AI + Verification):</strong>{" "}
+                  Calls our server endpoint (<code>/api/extract</code>) with a 12s limit, then runs every claim through local verification checks. Falls back offline automatically on errors.
+                </div>
+                <div>
+                  <strong style={{ color: "var(--ink)" }}>Local-Only Analysis:</strong>{" "}
+                  Runs 100% inside your browser using deterministic rules. Nothing leaves your device.
+                </div>
+              </div>
+            )}
+
+            {/* Honest 5/6-Stage Analysis Loading Experience (indeterminate bar while waiting on API) */}
+            {isAnalyzing && (
+              <div
+                className="px-4 py-3 border-t space-y-2.5 animate-fade-in"
+                style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}
+                aria-live="polite"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium" style={{ color: "var(--teal)" }}>
+                    {progressLabel}
+                  </span>
+                  <span className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                    12s safety limit + automatic offline fallback
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {ANALYSIS_STEPS.map((st, idx) => {
+                    const done = idx < currentStageIndex;
+                    const active = idx === currentStageIndex;
+                    return (
+                      <div
+                        key={st.id}
+                        className="px-2 py-1.5 rounded border text-[11px] truncate"
+                        style={{
+                          borderColor: active
+                            ? "var(--teal)"
+                            : done
+                            ? "var(--rule-strong)"
+                            : "var(--rule)",
+                          backgroundColor: active ? "var(--teal-soft)" : "var(--paper-bg)",
+                          color: active ? "var(--teal)" : done ? "var(--ink)" : "var(--ink-muted)",
+                        }}
+                      >
+                        {done ? "✓ " : active ? "• " : ""}
+                        {st.label}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div
+                  className="h-1.5 rounded-full shimmer-bar w-full"
+                  aria-label="Analysis in progress"
+                />
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Quick Samples & Reliability Entry Strip */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span style={{ color: "var(--ink-muted)" }}>Explore an example:</span>
-          {[
-            { label: "Restaurant", sample: restaurantSample },
-            { label: "Healthcare", sample: clinicSample },
-            { label: "E-commerce", sample: ecommerceSample },
-          ].map(({ label, sample }) => (
-            <button
-              key={sample.id}
-              type="button"
-              onClick={() => handleSelectSample(sample)}
-              className="px-2.5 py-1 rounded border font-medium interactive-chip"
-              style={{
-                borderColor: "var(--rule)",
-                backgroundColor: "var(--paper-elevated)",
-                color: "var(--ink-secondary)",
-              }}
-            >
-              {label}
-            </button>
-          ))}
+          {/* Sample Projects & Utilities Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span style={{ color: "var(--ink-muted)" }}>Examples:</span>
+              {[
+                { label: "Restaurant", sample: restaurantSample },
+                { label: "Healthcare", sample: clinicSample },
+                { label: "E-commerce", sample: ecommerceSample },
+              ].map(({ label, sample }) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  onClick={() => handleSelectSample(sample)}
+                  className="px-2.5 py-1 rounded border font-medium interactive-chip"
+                  style={{
+                    borderColor: "var(--rule)",
+                    backgroundColor: "var(--paper-elevated)",
+                    color: "var(--ink-secondary)",
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
 
-          <button
-            type="button"
-            onClick={() => {
-              onChangeText(restaurantSample.text);
-              onRunLocalOnly(restaurantSample.text);
-            }}
-            disabled={isAnalyzing}
-            className="px-2.5 py-1 rounded border font-medium flex items-center gap-1 interactive-chip"
-            style={{
-              borderColor: "var(--teal)",
-              backgroundColor: "var(--teal-soft)",
-              color: "var(--teal)",
-            }}
-          >
-            <Sparkles className="w-3 h-3" aria-hidden="true" />
-            <span>Run instant demo</span>
-          </button>
-        </div>
+              <select
+                id="all-samples-select"
+                value=""
+                onChange={(e) => {
+                  const chosen = SAMPLE_REQUESTS.find((s) => s.id === e.target.value);
+                  if (chosen) handleSelectSample(chosen);
+                }}
+                aria-label="All 6 sample requests"
+                className="text-xs rounded border px-2 py-1"
+                style={{
+                  backgroundColor: "var(--paper-elevated)",
+                  borderColor: "var(--rule)",
+                  color: "var(--ink-secondary)",
+                }}
+              >
+                <option value="" disabled>
+                  More industries ({SAMPLE_REQUESTS.length})...
+                </option>
+                {SAMPLE_REQUESTS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title} ({s.channel})
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            id="all-samples-select"
-            value=""
-            onChange={(e) => {
-              const chosen = SAMPLE_REQUESTS.find((s) => s.id === e.target.value);
-              if (chosen) handleSelectSample(chosen);
-            }}
-            aria-label="All 6 sample requests"
-            className="text-xs rounded border px-2 py-1"
-            style={{
-              backgroundColor: "var(--paper-elevated)",
-              borderColor: "var(--rule)",
-              color: "var(--ink-secondary)",
-            }}
-          >
-            <option value="" disabled>
-              All 6 samples...
-            </option>
-            {SAMPLE_REQUESTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title} ({s.channel})
-              </option>
-            ))}
-          </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenBreakMe}
+                className="px-2.5 py-1 rounded border text-xs font-medium flex items-center gap-1 interactive-chip"
+                style={{
+                  borderColor: "var(--rule-strong)",
+                  color: "var(--vermilion)",
+                  backgroundColor: "var(--paper-elevated)",
+                }}
+              >
+                <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+                <span>Stress Test Guards</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={onOpenBreakMe}
-            className="px-2.5 py-1 rounded border text-xs font-medium flex items-center gap-1 interactive-chip"
-            style={{
-              borderColor: "var(--rule-strong)",
-              color: "var(--vermilion)",
-              backgroundColor: "var(--paper-elevated)",
-            }}
-          >
-            <ShieldAlert className="w-3 h-3" aria-hidden="true" />
-            <span>Break me</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowCapsuleImport((v) => !v)}
+                className="px-2.5 py-1 rounded border text-xs font-medium interactive-chip"
+                style={{
+                  borderColor: showCapsuleImport ? "var(--teal)" : "var(--rule)",
+                  color: showCapsuleImport ? "var(--teal)" : "var(--ink-secondary)",
+                  backgroundColor: "var(--paper-elevated)",
+                }}
+              >
+                {showCapsuleImport ? "Hide capsule import" : "Import Capsule"}
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setShowCapsuleImport((v) => !v)}
-            className="px-2.5 py-1 rounded border text-xs font-medium interactive-chip"
-            style={{
-              borderColor: showCapsuleImport ? "var(--teal)" : "var(--rule)",
-              color: showCapsuleImport ? "var(--teal)" : "var(--ink-secondary)",
-              backgroundColor: "var(--paper-elevated)",
-            }}
-          >
-            {showCapsuleImport ? "Hide capsule import" : "Import Capsule"}
-          </button>
+              {hasLocalSavedData && (
+                <button
+                  type="button"
+                  onClick={onDeleteLocalData}
+                  className="px-2 py-1 rounded border text-xs flex items-center gap-1 interactive-chip"
+                  style={{
+                    borderColor: "var(--rule)",
+                    color: "var(--ink-muted)",
+                    backgroundColor: "var(--paper-elevated)",
+                  }}
+                  title="Delete saved local data"
+                >
+                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  <span>Delete saved</span>
+                </button>
+              )}
+            </div>
+          </div>
 
-          {hasLocalSavedData && (
-            <button
-              type="button"
-              onClick={onDeleteLocalData}
-              className="px-2 py-1 rounded border text-xs flex items-center gap-1 interactive-chip"
-              style={{
-                borderColor: "var(--rule)",
-                color: "var(--ink-muted)",
-                backgroundColor: "var(--paper-elevated)",
-              }}
-              title="Delete saved local data"
-            >
-              <Trash2 className="w-3 h-3" aria-hidden="true" />
-              <span>Delete saved</span>
-            </button>
+          {showCapsuleImport && (
+            <div className="animate-fade-up">
+              <CapsulePanel
+                mode="import_only"
+                projectHasActiveData={false}
+                onImportCapsule={onImportCapsule}
+                onNotify={onNotify}
+              />
+            </div>
           )}
         </div>
-      </div>
 
-      {showCapsuleImport && (
-        <div className="mt-4 animate-fade-up">
-          <CapsulePanel
-            mode="import_only"
-            projectHasActiveData={false}
-            onImportCapsule={onImportCapsule}
-            onNotify={onNotify}
-          />
-        </div>
-      )}
+        {/* Right Side: Compact Animated Illustrative Preview + Privacy/Capability Highlights */}
+        <div className="lg:col-span-5 space-y-3.5">
+          <LandingPipelinePreview />
 
-      {/* Honest Disclosure Line */}
-      <p className="mt-2.5 text-[11px]" style={{ color: "var(--ink-muted)" }}>
-        Zero login, zero database. Online analysis calls <code>/api/extract</code> (Gemini); Local-only mode runs 100% in your browser.
-      </p>
-
-      {/* Bottom Three-Column Architectural Capability Strip */}
-      <div
-        className="mt-8 pt-5 border-t grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs"
-        style={{ borderColor: "var(--rule)" }}
-      >
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5 font-medium" style={{ color: "var(--ink)" }}>
-            <ShieldCheck className="w-3.5 h-3.5" style={{ color: "var(--teal)" }} aria-hidden="true" />
-            <span>Evidence locked</span>
+          <div
+            className="studio-panel p-4 space-y-2.5 text-xs"
+            style={{ backgroundColor: "var(--paper-elevated)" }}
+          >
+            <div className="flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--teal)" }} />
+              <div>
+                <div className="font-semibold" style={{ color: "var(--ink)" }}>
+                  Quote-checked, never guessed
+                </div>
+                <p style={{ color: "var(--ink-muted)" }}>
+                  Every confirmed requirement is anchored to verbatim words from your message.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2">
+              <GitBranch className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--teal)" }} />
+              <div>
+                <div className="font-semibold" style={{ color: "var(--ink)" }}>
+                  Spot scope surprises early
+                </div>
+                <p style={{ color: "var(--ink-muted)" }}>
+                  Compare different interpretations, check feasibility limits, and see change impacts safely.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2">
+              <ScanSearch className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--teal)" }} />
+              <div>
+                <div className="font-semibold" style={{ color: "var(--ink)" }}>
+                  Privacy &amp; zero accounts
+                </div>
+                <p style={{ color: "var(--ink-muted)" }}>
+                  No login or server database. Online mode calls <code>/api/extract</code>; Local-only runs entirely in your browser.
+                </p>
+              </div>
+            </div>
           </div>
-          <p className="text-[11px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
-            Every confirmed claim is verified against exact verbatim offsets and semantic checks.
-          </p>
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5 font-medium" style={{ color: "var(--ink)" }}>
-            <GitBranch className="w-3.5 h-3.5" style={{ color: "var(--teal)" }} aria-hidden="true" />
-            <span>Scope intelligence</span>
-          </div>
-          <p className="text-[11px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
-            Compare competing interpretations side by side before choosing what enters build scope.
-          </p>
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5 font-medium" style={{ color: "var(--ink)" }}>
-            <ScanSearch className="w-3.5 h-3.5" style={{ color: "var(--teal)" }} aria-hidden="true" />
-            <span>Assumption control</span>
-          </div>
-          <p className="text-[11px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
-            Surface silent assumptions, optimize question budgets, and track readiness over time.
-          </p>
         </div>
       </div>
     </section>

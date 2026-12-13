@@ -23,8 +23,10 @@ import type {
 import { ConflictResolutionPanel } from "./ConflictResolutionPanel";
 import { EvidencePassportPanel } from "./EvidencePassportPanel";
 import { StatusStamp, type StampKind } from "./StatusStamp";
+import { friendlyCategoryLabel } from "../utils/plainEnglish";
 
 interface EvidenceTabProps {
+  uiMode?: "guided" | "expert";
   records: RequirementRecord[];
   quarantined: QuarantinedRecord[];
   acceptanceConditions: AcceptanceCondition[];
@@ -55,6 +57,7 @@ function getStampKind(rec: RequirementRecord): StampKind {
 }
 
 export function EvidenceTab({
+  uiMode = "guided",
   records,
   quarantined,
   acceptanceConditions,
@@ -80,6 +83,8 @@ export function EvidenceTab({
   const [draftStatement, setDraftStatement] = useState("");
   const [expandedReceipts, setExpandedReceipts] = useState<Record<string, boolean>>({});
   const [showFollowUpInput, setShowFollowUpInput] = useState(conflicts.length > 0);
+  const [compactDensity, setCompactDensity] = useState(false);
+  const isGuided = uiMode === "guided";
 
   const filteredRecords = records.filter((r) => {
     const matchesFilter =
@@ -185,13 +190,13 @@ export function EvidenceTab({
           />
         </div>
 
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(["all", "confirmed", "unclear", "missing", "excluded"] as const).map((opt) => (
             <button
               key={opt}
               type="button"
               onClick={() => setFilter(opt)}
-              className="px-2.5 py-1 rounded text-[11px] font-medium capitalize border"
+              className="px-2.5 py-1 rounded text-[11px] font-medium capitalize border interactive-chip"
               style={{
                 backgroundColor: filter === opt ? "var(--ink)" : "var(--paper-bg)",
                 color: filter === opt ? "var(--desk-bg)" : "var(--ink-secondary)",
@@ -201,6 +206,19 @@ export function EvidenceTab({
               {opt}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setCompactDensity((d) => !d)}
+            className="px-2 py-1 rounded text-[11px] font-medium border interactive-chip ml-1"
+            style={{
+              borderColor: compactDensity ? "var(--teal)" : "var(--rule)",
+              color: compactDensity ? "var(--teal)" : "var(--ink-muted)",
+              backgroundColor: "var(--paper-bg)",
+            }}
+            title="Switch between comfortable reading cards and compact rows"
+          >
+            {compactDensity ? "Compact" : "Comfortable"}
+          </button>
         </div>
       </div>
 
@@ -254,18 +272,30 @@ export function EvidenceTab({
                 id={`audit-card-${rec.id}`}
                 tabIndex={0}
                 onClick={() => onSelectRecord(rec.id)}
-                className="p-3.5 cursor-pointer studio-row transition-colors"
+                className={`${compactDensity ? "p-2.5" : "p-4"} cursor-pointer studio-row transition-all`}
                 style={{
                   backgroundColor: isSelected ? "var(--paper-subtle)" : "transparent",
                   borderLeft: isSelected ? "3px solid var(--teal)" : "3px solid transparent",
                 }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusStamp kind={getStampKind(rec)} compact />
-                    <span className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-                      {rec.category}
+                    <span className="text-xs font-medium" style={{ color: "var(--ink-muted)" }}>
+                      {isGuided ? friendlyCategoryLabel(rec.category) : rec.category}
                     </span>
+                    {isSelected && (rec.offsets || rec.reply_offsets) && (
+                      <span
+                        className="text-[10px] font-medium px-2 py-0.5 rounded border animate-fade-in"
+                        style={{
+                          borderColor: "var(--teal)",
+                          backgroundColor: "var(--teal-soft)",
+                          color: "var(--teal)",
+                        }}
+                      >
+                        Highlighted in source
+                      </span>
+                    )}
                     {rec.tags?.map((t) => (
                       <span
                         key={t}
@@ -277,13 +307,15 @@ export function EvidenceTab({
                     ))}
                   </div>
 
-                  <span className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
-                    {rec.offsets
-                      ? `@${rec.offsets[0]}..${rec.offsets[1]}`
-                      : rec.reply_offsets
-                      ? `${rec.reply_source_id ?? "reply"} @${rec.reply_offsets[0]}..${rec.reply_offsets[1]}`
-                      : "no quote"}
-                  </span>
+                  {(!isGuided || isExpanded) && (
+                    <span className="text-[11px] font-mono-code" style={{ color: "var(--ink-muted)" }}>
+                      {rec.offsets
+                        ? `@${rec.offsets[0]}..${rec.offsets[1]}`
+                        : rec.reply_offsets
+                        ? `${rec.reply_source_id ?? "reply"} @${rec.reply_offsets[0]}..${rec.reply_offsets[1]}`
+                        : "no quote"}
+                    </span>
+                  )}
                 </div>
 
                 {isEditing ? (
@@ -408,15 +440,19 @@ export function EvidenceTab({
                   </button>
                 </div>
 
-                {isExpanded && (
-                  <div className="mt-2.5 animate-fade-in" onClick={(e) => e.stopPropagation()}>
-                    <EvidencePassportPanel
-                      record={rec}
-                      acceptanceConditions={acceptanceConditions}
-                      compact
-                    />
+                <div className="collapsible-body" data-open={isExpanded}>
+                  <div className="collapsible-inner" onClick={(e) => e.stopPropagation()}>
+                    {isExpanded && (
+                      <div className="mt-2.5">
+                        <EvidencePassportPanel
+                          record={rec}
+                          acceptanceConditions={acceptanceConditions}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
               </div>
             );
           })

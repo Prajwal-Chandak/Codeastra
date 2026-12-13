@@ -4,12 +4,13 @@ import {
   Download,
   GitBranch,
   Layers,
+  List,
   Plus,
   RotateCcw,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   simulateScopeChange,
   type ScopeChangeProposal,
@@ -26,6 +27,7 @@ import type {
 } from "../engine/types";
 
 interface BlastRadiusSectionProps {
+  uiMode?: "guided" | "expert";
   originalText: string;
   records: RequirementRecord[];
   resolutions: Record<string, DecisionResolution>;
@@ -63,6 +65,7 @@ const NODE_COLORS: Record<ProjectNodeType, string> = {
 };
 
 export function BlastRadiusSection({
+  uiMode = "guided",
   originalText,
   records,
   resolutions,
@@ -78,6 +81,12 @@ export function BlastRadiusSection({
     projectGraph.nodes[0]?.id ?? null
   );
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [viewMode, setViewMode] = useState<"graph" | "list">("graph");
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
+    null
+  );
+  const isGuided = uiMode === "guided";
 
   // Simulator Controls
   const [simMode, setSimMode] = useState<ScopeChangeProposal["mode"]>("add_feature");
@@ -100,6 +109,16 @@ export function BlastRadiusSection({
   const [edgeType, setEdgeType] = useState<ProjectGraphEdge["edgeType"]>("DEPENDS_ON");
 
   const activeGraph = previewResult ? previewResult.simulatedGraph : projectGraph;
+
+  const { directImpactIds, indirectImpactIds } = useMemo(() => {
+    if (!previewResult) {
+      return { directImpactIds: new Set<string>(), indirectImpactIds: new Set<string>() };
+    }
+    return {
+      directImpactIds: new Set(previewResult.report.directImpacts.map((i) => i.nodeId)),
+      indirectImpactIds: new Set(previewResult.report.indirectImpacts.map((i) => i.nodeId)),
+    };
+  }, [previewResult]);
 
   const { visibleNodes, totalMatchingNodes, isNodeListTruncated } = useMemo(() => {
     const base =
@@ -212,13 +231,13 @@ export function BlastRadiusSection({
           <div>
             <div className="flex items-center gap-1.5">
               <GitBranch className="w-4 h-4" style={{ color: "var(--teal)" }} aria-hidden="true" />
-              <h2 className="text-xs font-mono-code font-bold uppercase tracking-wider">
-                Rework Blast Radius & Scope Change Simulator
+              <h2 className="text-sm font-bold tracking-tight">
+                {isGuided ? "See What a Change Affects" : "Rework Blast Radius & Scope Change Simulator"}
               </h2>
             </div>
             <p className="text-xs mt-1" style={{ color: "var(--ink-muted)" }}>
-              Preview direct & indirect rework consequences across requirements, decisions,
-              integrations, and acceptance criteria before modifying project scope.
+              Preview direct &amp; indirect rework consequences across requirements, decisions,
+              integrations, and acceptance criteria before modifying confirmed scope.
             </p>
           </div>
           {activeGraph.cycles.length > 0 && (
@@ -386,6 +405,34 @@ export function BlastRadiusSection({
               </div>
             </div>
 
+            {/* Before vs After Scope Change Comparison Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div className="p-2 rounded border" style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}>
+                <div style={{ color: "var(--ink-muted)" }}>Direct Impact (Hop 1)</div>
+                <div className="text-sm font-bold" style={{ color: "var(--vermilion)" }}>
+                  +{previewResult.report.directImpacts.length} item(s)
+                </div>
+              </div>
+              <div className="p-2 rounded border" style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}>
+                <div style={{ color: "var(--ink-muted)" }}>Ripple Impact (Hop 2+)</div>
+                <div className="text-sm font-bold" style={{ color: "var(--amber)" }}>
+                  +{previewResult.report.indirectImpacts.length} item(s)
+                </div>
+              </div>
+              <div className="p-2 rounded border" style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}>
+                <div style={{ color: "var(--ink-muted)" }}>Decisions to Re-Check</div>
+                <div className="text-sm font-bold" style={{ color: "var(--ink)" }}>
+                  {previewResult.report.decisionsToReconfirm.length}
+                </div>
+              </div>
+              <div className="p-2 rounded border" style={{ borderColor: "var(--rule)", backgroundColor: "var(--paper-elevated)" }}>
+                <div style={{ color: "var(--ink-muted)" }}>Launch Checks Affected</div>
+                <div className="text-sm font-bold" style={{ color: "var(--ink)" }}>
+                  {previewResult.report.invalidatedAcceptanceIds.length}
+                </div>
+              </div>
+            </div>
+
             {previewResult.report.truncated && (
               <div
                 className="p-2.5 rounded border flex flex-wrap items-center justify-between gap-2 text-[11px]"
@@ -510,6 +557,32 @@ export function BlastRadiusSection({
                 </button>
               )
             )}
+            <div className="inline-flex rounded border overflow-hidden ml-1" style={{ borderColor: "var(--rule)" }}>
+              <button
+                type="button"
+                onClick={() => setViewMode("graph")}
+                className="px-2 py-0.5 text-[11px] flex items-center gap-1"
+                style={{
+                  backgroundColor: viewMode === "graph" ? "var(--ink)" : "transparent",
+                  color: viewMode === "graph" ? "var(--desk-bg)" : "var(--ink-secondary)",
+                }}
+              >
+                <Layers className="w-3 h-3" />
+                <span>Graph</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className="px-2 py-0.5 text-[11px] flex items-center gap-1"
+                style={{
+                  backgroundColor: viewMode === "list" ? "var(--ink)" : "transparent",
+                  color: viewMode === "list" ? "var(--desk-bg)" : "var(--ink-secondary)",
+                }}
+              >
+                <List className="w-3 h-3" />
+                <span>List</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
@@ -527,6 +600,19 @@ export function BlastRadiusSection({
               style={{ borderColor: "var(--rule)" }}
             >
               <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              aria-label="Reset graph zoom and pan"
+              title="Reset zoom & pan"
+              className="p-1 rounded border"
+              style={{ borderColor: "var(--rule)" }}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -548,106 +634,210 @@ export function BlastRadiusSection({
           </div>
         )}
 
-        <div
-          className="overflow-x-auto rounded border p-2"
-          style={{ backgroundColor: "var(--paper-bg)", borderColor: "var(--rule)" }}
-        >
-          <svg
-            width={Math.round(980 * zoom)}
-            height={Math.round(svgHeight * zoom)}
-            viewBox={`0 0 980 ${svgHeight}`}
-            role="img"
-            aria-label="Project dependency graph across deliverables, integrations, decisions and acceptance"
-          >
-            <defs>
-              <marker
-                id="proj-arrow"
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="5"
-                markerHeight="5"
-                orient="auto"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-muted)" />
-              </marker>
-            </defs>
-
-            {/* Typed Orthogonal/Curved Edges */}
-            {visibleEdges.map((e) => {
-              const p1 = layoutPositions.get(e.from);
-              const p2 = layoutPositions.get(e.to);
-              if (!p1 || !p2) return null;
-              const isFocus = e.from === selectedNodeId || e.to === selectedNodeId;
-              const x1 = p1.x + 150;
-              const y1 = p1.y + 22;
-              const x2 = p2.x;
-              const y2 = p2.y + 22;
-              const midX = (x1 + x2) / 2;
-              return (
-                <path
-                  key={e.id}
-                  d={`M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`}
-                  fill="none"
-                  stroke={
-                    e.edgeType === "CONFLICTS_WITH"
-                      ? "var(--vermilion)"
-                      : isFocus
-                      ? "var(--teal)"
-                      : "var(--rule-strong)"
-                  }
-                  strokeWidth={isFocus ? 2 : 1.15}
-                  strokeDasharray={e.provenance === "rule_inferred" ? "4 3" : undefined}
-                  markerEnd="url(#proj-arrow)"
-                />
-              );
-            })}
-
-            {/* Nodes */}
+        {viewMode === "list" ? (
+          <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
             {visibleNodes.map((n) => {
-              const p = layoutPositions.get(n.id);
-              if (!p) return null;
               const isSel = n.id === selectedNodeId;
+              const isDirect = directImpactIds.has(n.id);
+              const isIndirect = indirectImpactIds.has(n.id);
               const accent = NODE_COLORS[n.nodeType] ?? "var(--ink-muted)";
               return (
-                <g
+                <button
                   key={n.id}
-                  transform={`translate(${p.x}, ${p.y})`}
+                  type="button"
                   onClick={() => setSelectedNodeId(n.id)}
-                  style={{ cursor: "pointer" }}
+                  className="w-full px-3 py-2 rounded border flex items-center justify-between gap-2 text-left text-xs studio-row"
+                  style={{
+                    borderColor: isSel
+                      ? "var(--teal)"
+                      : isDirect
+                      ? "var(--vermilion)"
+                      : isIndirect
+                      ? "var(--amber)"
+                      : "var(--rule)",
+                    backgroundColor: isSel ? "var(--paper-subtle)" : "var(--paper-bg)",
+                  }}
                 >
-                  <rect
-                    width={154}
-                    height={46}
-                    rx={6}
-                    fill={isSel ? "var(--paper-subtle)" : "var(--paper-elevated)"}
-                    stroke={isSel ? "var(--teal)" : accent}
-                    strokeWidth={isSel ? 2 : 1}
-                  />
-                  <text
-                    x={8}
-                    y={15}
-                    fontSize={9}
-                    fontWeight="700"
-                    fill={accent}
-                    style={{ fontFamily: "ui-monospace, monospace" }}
-                  >
-                    {n.nodeType.toUpperCase()} &bull; {n.provenance === "source_supported" ? "SRC" : n.provenance === "user_defined" ? "USR" : "INF"}
-                  </text>
-                  <text
-                    x={8}
-                    y={32}
-                    fontSize={10}
-                    fill="var(--ink)"
-                  >
-                    {n.label.slice(0, 22)}
-                    {n.label.length > 22 ? "…" : ""}
-                  </text>
-                </g>
+                  <div className="min-w-0">
+                    <div className="font-medium truncate" style={{ color: "var(--ink)" }}>
+                      {n.label}
+                    </div>
+                    <div className="text-[10px] font-mono-code" style={{ color: accent }}>
+                      {n.nodeType.toUpperCase()} &bull; {n.provenance.replace("_", " ")}
+                    </div>
+                  </div>
+                  {(isDirect || isIndirect) && (
+                    <span
+                      className="text-[10px] font-mono-code px-1.5 py-0.5 rounded border shrink-0"
+                      style={{
+                        borderColor: isDirect ? "var(--vermilion)" : "var(--amber)",
+                        color: isDirect ? "var(--vermilion)" : "var(--amber)",
+                      }}
+                    >
+                      {isDirect ? "DIRECT IMPACT" : "RIPPLE IMPACT"}
+                    </span>
+                  )}
+                </button>
               );
             })}
-          </svg>
-        </div>
+          </div>
+        ) : (
+          <div
+            className="overflow-auto rounded border p-2 select-none"
+            style={{
+              backgroundColor: "var(--paper-bg)",
+              borderColor: "var(--rule)",
+              cursor: dragRef.current ? "grabbing" : "grab",
+              maxHeight: "420px",
+            }}
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement).closest("g")) return;
+              dragRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                origX: pan.x,
+                origY: pan.y,
+              };
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current) return;
+              const dx = e.clientX - dragRef.current.startX;
+              const dy = e.clientY - dragRef.current.startY;
+              setPan({ x: dragRef.current.origX + dx, y: dragRef.current.origY + dy });
+            }}
+            onPointerUp={() => {
+              dragRef.current = null;
+            }}
+            onPointerLeave={() => {
+              dragRef.current = null;
+            }}
+          >
+            <svg
+              width={Math.round(980 * zoom)}
+              height={Math.round(svgHeight * zoom)}
+              viewBox={`0 0 980 ${svgHeight}`}
+              role="img"
+              aria-label="Project dependency graph across deliverables, integrations, decisions and acceptance"
+            >
+              <defs>
+                <marker
+                  id="proj-arrow"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="5"
+                  markerHeight="5"
+                  orient="auto"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ink-muted)" />
+                </marker>
+              </defs>
+
+              <g transform={`translate(${pan.x}, ${pan.y})`}>
+                {/* Typed Orthogonal/Curved Edges */}
+                {visibleEdges.map((e) => {
+                  const p1 = layoutPositions.get(e.from);
+                  const p2 = layoutPositions.get(e.to);
+                  if (!p1 || !p2) return null;
+                  const isFocus = e.from === selectedNodeId || e.to === selectedNodeId;
+                  const isImpactEdge =
+                    (directImpactIds.has(e.to) || indirectImpactIds.has(e.to)) &&
+                    (directImpactIds.has(e.from) ||
+                      indirectImpactIds.has(e.from) ||
+                      e.from === previewResult?.report.triggerNodeId);
+                  const x1 = p1.x + 150;
+                  const y1 = p1.y + 22;
+                  const x2 = p2.x;
+                  const y2 = p2.y + 22;
+                  const midX = (x1 + x2) / 2;
+                  return (
+                    <path
+                      key={e.id}
+                      d={`M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`}
+                      fill="none"
+                      stroke={
+                        e.edgeType === "CONFLICTS_WITH" || isImpactEdge
+                          ? "var(--vermilion)"
+                          : isFocus
+                          ? "var(--teal)"
+                          : "var(--rule-strong)"
+                      }
+                      strokeWidth={isImpactEdge || isFocus ? 2 : 1.15}
+                      strokeDasharray={
+                        isImpactEdge ? "6 3" : e.provenance === "rule_inferred" ? "4 3" : undefined
+                      }
+                      markerEnd="url(#proj-arrow)"
+                    />
+                  );
+                })}
+
+                {/* Nodes */}
+                {visibleNodes.map((n) => {
+                  const p = layoutPositions.get(n.id);
+                  if (!p) return null;
+                  const isSel = n.id === selectedNodeId;
+                  const isTrigger = previewResult?.report.triggerNodeId === n.id;
+                  const isDirect = directImpactIds.has(n.id);
+                  const isIndirect = indirectImpactIds.has(n.id);
+                  const accent = isTrigger || isDirect
+                    ? "var(--vermilion)"
+                    : isIndirect
+                    ? "var(--amber)"
+                    : NODE_COLORS[n.nodeType] ?? "var(--ink-muted)";
+                  return (
+                    <g
+                      key={n.id}
+                      transform={`translate(${p.x}, ${p.y})`}
+                      onClick={() => setSelectedNodeId(n.id)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      {(isTrigger || isDirect) && (
+                        <rect
+                          x={-3}
+                          y={-3}
+                          width={160}
+                          height={52}
+                          rx={8}
+                          fill="none"
+                          stroke="var(--vermilion)"
+                          strokeWidth={1.25}
+                          strokeDasharray="4 3"
+                        />
+                      )}
+                      <rect
+                        width={154}
+                        height={46}
+                        rx={6}
+                        fill={isSel ? "var(--paper-subtle)" : "var(--paper-elevated)"}
+                        stroke={isSel ? "var(--teal)" : accent}
+                        strokeWidth={isSel || isTrigger || isDirect ? 2 : 1}
+                      />
+                      <text
+                        x={8}
+                        y={15}
+                        fontSize={9}
+                        fontWeight="700"
+                        fill={accent}
+                        style={{ fontFamily: "ui-monospace, monospace" }}
+                      >
+                        {n.nodeType.toUpperCase()} &bull; {isDirect ? "DIRECT" : isIndirect ? "RIPPLE" : n.provenance === "source_supported" ? "SRC" : n.provenance === "user_defined" ? "USR" : "INF"}
+                      </text>
+                      <text
+                        x={8}
+                        y={32}
+                        fontSize={10}
+                        fill="var(--ink)"
+                      >
+                        {n.label.slice(0, 22)}
+                        {n.label.length > 22 ? "…" : ""}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            </svg>
+          </div>
+        )}
 
         {/* Selected Node Relationships + Manual Edge Control */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
